@@ -18,7 +18,8 @@ const canvas = document.getElementById('town'), ctx = canvas.getContext('2d')
 const select = document.getElementById('crew'), tip = document.getElementById('tip')
 document.getElementById('title').textContent = T.title
 
-let crew = localStorage.getItem('crew') ?? 'people'
+let crew = localStorage.getItem('crew')
+if (!(crew in T.crews)) crew = 'people'   // only a crew we ship: it names the pictures' files
 let town = { agents: [] }, scene = plan(town)
 let colours = new Map()   // a project's colour: its houses' roofs and its sign
 const walks = new Map()   // id → { path, start }: on the road from its old place to its new one

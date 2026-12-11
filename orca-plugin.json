@@ -5,11 +5,12 @@
   "id": "agent-town",
   "name": "Agent Town",
   "version": "0.1.0",
-  "description": "Your agents as a little town in the sidebar: a house for each worktree, and a figure for each agent that types while it works, raises its hand when it needs you and cheers when it is done. Read-only: it never types in a terminal.",
+  "description": "Your agents as a little town in the sidebar: a road winds past a factory where they work, a square where they wait for you with a hand up, and a neighbourhood per project where they go home when done, walking between them as their state changes. Read-only: it never types in a terminal.",
   "author": {
     "name": "ivanmunozruiz",
     "url": "https://github.com/ivanmunozruiz"
   },
+  "repository": "https://github.com/ivanmunozruiz/orca-agent-town",
   "license": "MIT",
   "engines": {
     "orca": ">=1.4.260"
