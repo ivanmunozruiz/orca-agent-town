@@ -1,15 +1,17 @@
 # Agent Town
 
-Your Orca agents as a little town in the right sidebar, in three places:
+Your Orca agents as a little town in the right sidebar. One road winds down through it, past three places:
 
-- **Working**: the factory. Its windows light up and its chimneys smoke; its agents type on their laptops.
+- **Working**: the factory. Its windows light up and its chimneys smoke, more with more agents inside; they
+  type on their laptops in its yard.
 - **Need you**: the square. Agents that are blocked or waiting for you stand by the fountain with a hand
-  up and a red `!`.
-- **Done**: home, a house per project. They cheer for a minute and a half, then nap.
+  up and a red `!`, and the bell in the tower swings.
+- **Done**: the neighbourhoods. Each project is a street of little houses in its own colour, one per agent,
+  with its name on a sign. They cheer for a minute and a half at their door, then nap.
 
-Each place has a lot per project, in the project's colour everywhere, with its worktree underneath. When an
-agent changes state it walks from one place to the next. The places sit side by side when the sidebar is
-wide and stack when it is narrow; each sign says how many are there.
+When an agent changes state it walks there along the road. Over each head, its project (or its worktree, when
+the project has more than one in town); over each place, how many are there. The town fits the sidebar's
+width and grows down as more projects finish.
 
 Each figure wears its agent's colour and a pin with its letters (CL Claude Code, CX Codex, CU Cursor,
 GE Gemini, OC OpenCode; any other agent is grey with its own two letters), and the legend at the

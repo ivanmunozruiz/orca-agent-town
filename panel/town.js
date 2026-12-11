@@ -1,29 +1,27 @@
-import { KINDS, kindStyle, kindsIn, places, pose, walk } from './model.mjs'
+import { KINDS, kindStyle, kindsIn, plan, pose, route, walking } from './model.mjs'
 
 const es = (orca.locale ?? navigator.language ?? 'en').toLowerCase().startsWith('es')
 const T = es
   ? { title: 'Pueblo de agentes', empty: 'No hay agentes en marcha. Arranca uno en un worktree y aparecerá aquí.',
-      places: { working: 'Trabajando', needs: 'Te necesitan', done: 'Terminados' }, nobody: 'nadie por aquí',
+      places: { working: 'Trabajando', needs: 'Te necesitan', done: 'Terminados' },
       working: 'Trabajando', needs: 'Te necesita', done: 'Terminado', napping: 'Terminado, descansando', walking: 'De camino',
-      agents: (n) => `${n} ${n === 1 ? 'agente' : 'agentes'}`, worktrees: (n) => `${n} worktrees`,
-      more: (n) => `+${n}`, error: 'No pude leer los agentes de Orca:', needsYou: 'levanta la mano: te necesita',
+      error: 'No pude leer los agentes de Orca:', needsYou: 'levanta la mano: te necesita',
       crews: { people: 'Personas', robots: 'Robots', blobs: 'Gominolas', penguins: 'Pingüinos', astronauts: 'Astronautas' } }
   : { title: 'Agent Town', empty: 'No agents running. Start one in a worktree and it shows up here.',
-      places: { working: 'Working', needs: 'Need you', done: 'Done' }, nobody: 'nobody here',
+      places: { working: 'Working', needs: 'Need you', done: 'Done' },
       working: 'Working', needs: 'Needs you', done: 'Done', napping: 'Done, napping', walking: 'On the way',
-      agents: (n) => `${n} ${n === 1 ? 'agent' : 'agents'}`, worktrees: (n) => `${n} worktrees`,
-      more: (n) => `+${n}`, error: 'Could not read the agents from Orca:', needsYou: 'hand up: needs you',
+      error: 'Could not read the agents from Orca:', needsYou: 'hand up: needs you',
       crews: { people: 'People', robots: 'Robots', blobs: 'Gumdrops', penguins: 'Penguins', astronauts: 'Astronauts' } }
 
 const POSES = ['idle', 'typing', 'handRaised', 'celebrating', 'resting']
-const TILE_W = 176, TILE_H = 172, SIGN_H = 30, MAX_FIGURES = 4
 const canvas = document.getElementById('town'), ctx = canvas.getContext('2d')
 const select = document.getElementById('crew'), tip = document.getElementById('tip')
 document.getElementById('title').textContent = T.title
 
 let crew = localStorage.getItem('crew') ?? 'people'
-let town = { agents: [] }
-let roofs = new Map()   // a project's colour, the same at the factory, the square and home
+let town = { agents: [] }, scene = plan(town)
+let colours = new Map()   // a project's colour: its houses' roofs and its sign
+const walks = new Map()   // id → { path, start }: on the road from its old place to its new one
 let hits = []
 const still = matchMedia('(prefers-reduced-motion: reduce)').matches
 
@@ -37,10 +35,10 @@ function picture(name) {
   const img = pictures.get(name)
   return img.complete && img.naturalWidth ? img : null
 }
-function sprite(pose, color) {
-  const key = `${crew}-${pose}-${color}`
+function sprite(p, color) {
+  const key = `${crew}-${p}-${color}`
   if (painted.has(key)) return painted.get(key)
-  const body = picture(`${crew}-${pose}`), tint = picture(`${crew}-${pose}-tint`)
+  const body = picture(`${crew}-${p}`), tint = picture(`${crew}-${p}-tint`)
   if (!body || !tint) return null
   const mask = new OffscreenCanvas(body.width, body.height), m = mask.getContext('2d')
   m.drawImage(tint, 0, 0); m.globalCompositeOperation = 'source-in'; m.fillStyle = color; m.fillRect(0, 0, body.width, body.height)
@@ -50,225 +48,213 @@ function sprite(pose, color) {
   return out
 }
 
-function dark() {
+// --- colours, like the AgentPilot town's ---
+function palette(dark) {
+  return dark
+    ? { pavement: '#303030', road: '#161616', lane: '#5c5c5c', lot: '#282828', curb: '#404040', grass: '#29402e', water: '#2b5280',
+        lit: '#ffcc6b', unlit: '#242424', smoke: '#cccccc', ink: '#e6e6e6', label: 'rgb(15 15 15 / .85)', edge: '#5c5c5c', wall: '#cccccc', side: '#a8a8a8', stone: '#8c847a' }
+    : { pavement: '#d6d6d6', road: '#858585', lane: '#f5f5f5', lot: '#f6f6f6', curb: '#c2c2c2', grass: '#a8d19e', water: '#80b3e0',
+        lit: '#fce08f', unlit: '#99b8d1', smoke: '#949494', ink: '#262626', label: 'rgb(255 255 255 / .94)', edge: '#bdbdbd', wall: '#eeeeee', side: '#cccccc', stone: '#cbbfa9' }
+}
+const BRICK = '#994d42', WOOD = '#7a6147', LEAF = '#458052'
+const HUES = ['#5c9eeb', '#e68c4d', '#80bf73', '#bf80d9', '#ebbf4d', '#66bfbf']
+function shade(hex, by) {
+  const n = parseInt(hex.slice(1), 16), f = (c) => Math.round(by < 0 ? c * (1 + by) : c + (255 - c) * by)
+  return `rgb(${f(n >> 16)} ${f((n >> 8) & 255)} ${f(n & 255)})`
+}
+function isDark() {
   const [r, g, b] = getComputedStyle(document.body).backgroundColor.match(/\d+/g)?.map(Number) ?? [30, 30, 30]
   return 0.299 * r + 0.587 * g + 0.114 * b < 128
 }
 
-// --- layout: the three places side by side while they fit, else on the next row; a lot per project in each ---
-function layout(width) {
-  const cols = Math.max(1, Math.floor((width - 8) / TILE_W)), left = (width - cols * TILE_W) / 2
-  const signs = [], tiles = []
-  let x = 0, y = 8, rowH = 0
-  for (const p of places(town)) {
-    const lots = p.lots.length ? p.lots : [{ project: null, agents: [] }]
-    const across = Math.min(lots.length, cols), h = SIGN_H + Math.ceil(lots.length / across) * TILE_H + 8
-    if (x + across > cols) { x = 0; y += rowH; rowH = 0 }
-    const ox = left + x * TILE_W
-    signs.push({ place: p, x: ox + 6, y })
-    lots.forEach((lot, i) => tiles.push({ place: p.name, lot, x: ox + (i % across) * TILE_W, y: y + SIGN_H + Math.floor(i / across) * TILE_H }))
-    x += across; rowH = Math.max(rowH, h)
+// --- the camera: the whole town as wide as the sidebar; heights are AgentPilot's points at 18 a grid step ---
+let u = 18, ox = 0, oy = 0, W = 0, C = palette(true), t = 0
+const P = (gx, gy, z = 0) => [ox + (gx - gy) * u, oy + ((gx + gy) * u) / 2 - (z * u) / 18]
+function frameTown(width) {
+  const xs = [], ys = []
+  for (const b of scene.blocks) {
+    const { x0, y0, x1, y1 } = b.area
+    for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { xs.push(x - y); ys.push((x + y) / 2) }
   }
-  return { signs, tiles, height: y + rowH }
+  for (const p of scene.road) { xs.push(p.x - p.y); ys.push((p.x + p.y) / 2) }
+  const minX = Math.min(...xs) - 0.8, maxX = Math.max(...xs) + 0.8, top = Math.min(...ys) - 8.4, bottom = Math.max(...ys) + 1.6
+  W = width
+  u = Math.max(10, Math.min(26, width / (maxX - minX)))
+  ox = width / 2 - ((minX + maxX) / 2) * u
+  oy = -top * u
+  return (bottom - top) * u
 }
 
-// --- drawing ---
-function quad(points, fill) {
+// --- drawing helpers ---
+function poly(points, fill) {
   ctx.beginPath(); points.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath()
   ctx.fillStyle = fill; ctx.fill()
 }
 function oval(x, y, rx, ry, fill) { ctx.fillStyle = fill; ctx.beginPath(); ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2); ctx.fill() }
-const hue = (i) => ['#c0614f', '#4f86c0', '#5fa86a', '#b57ac9', '#d0a443', '#4fb0ad'][i % 6]
-const roofOf = (project) => roofs.get(project) ?? '#8a8f98'
-
-/** A block: its two front faces in shade, its top in `color` (hex). */
-function box(P, a, b, c, d, z, h, color) {
-  quad([P(a, d, z), P(b, d, z), P(b, d, z + h), P(a, d, z + h)], shade(color, -0.25))
-  quad([P(b, c, z), P(b, d, z), P(b, d, z + h), P(b, c, z + h)], shade(color, -0.42))
-  quad([P(a, c, z + h), P(b, c, z + h), P(b, d, z + h), P(a, d, z + h)], color)
+const tile = (x0, y0, x1, y1, z = 0) => [P(x0, y0, z), P(x1, y0, z), P(x1, y1, z), P(x0, y1, z)]
+/** A block: two front faces in shade and its top in `color` (hex). */
+function box(x0, y0, x1, y1, z, h, color) {
+  poly([P(x0, y1, z), P(x1, y1, z), P(x1, y1, z + h), P(x0, y1, z + h)], shade(color, -0.25))
+  poly([P(x1, y0, z), P(x1, y1, z), P(x1, y1, z + h), P(x1, y0, z + h)], shade(color, -0.42))
+  poly(tile(x0, y0, x1, y1, z + h), color)
 }
+const front = (y, x0, x1, z0, z1) => [P(x0, y, z0), P(x1, y, z0), P(x1, y, z1), P(x0, y, z1)]
+const side = (x, y0, y1, z0, z1) => [P(x, y0, z0), P(x, y1, z0), P(x, y1, z1), P(x, y0, z1)]
+const px = (n) => (n * u) / 18   // AgentPilot points to pixels at this zoom
 
-/** A lot: its ground, its building at the back, its name and worktree underneath. Its agents come later. */
-function tile({ place, lot, x, y }, t, isDark) {
-  const cx = x + TILE_W / 2, oy = y + 78, u = 6.4
-  const P = (gx, gy, z = 0) => [cx + (gx - gy) * u, oy + (gx + gy) * u / 2 - z]
-  const busy = lot.agents.length > 0, roof = lot.project ? roofOf(lot.project) : '#8a8f98'
-  ctx.globalAlpha = busy ? 1 : 0.45
-  if (place === 'working') {
-    quad([P(-6.5, -6.5), P(6.5, -6.5), P(6.5, 6.5), P(-6.5, 6.5)], isDark ? '#353537' : '#dcd9d2')
-    quad([P(-6.5, -6.5), P(6.5, -6.5), P(6.5, -4), P(-6.5, -4)], isDark ? '#2b3a2e' : '#cfe3c8')
-    factory(P, busy, t, isDark, roof)
-  } else if (place === 'needs') {
-    quad([P(-6.5, -6.5), P(6.5, -6.5), P(6.5, 6.5), P(-6.5, 6.5)], isDark ? '#4a443d' : '#e9e1d1')
-    for (let i = -4; i <= 4; i += 2.6) quad([P(i, -6.5), P(i + 0.08, -6.5), P(i + 0.08, 6.5), P(i, 6.5)], isDark ? '#3e3933' : '#ddd3c0')
-    plaza(P, t, isDark, roof)
-  } else {
-    quad([P(-6.5, -6.5), P(6.5, -6.5), P(6.5, 6.5), P(-6.5, 6.5)], isDark ? '#2b3a2e' : '#cfe3c8')
-    quad([P(-6.5, 1.5), P(6.5, 1.5), P(6.5, 6.5), P(-6.5, 6.5)], isDark ? '#3a3a3c' : '#e4e1da')
-    house(P, roof, isDark)
+// --- the ground: the road with its pavements and lane, and the blocks ---
+function ground() {
+  const line = scene.road
+  for (const [w, colour] of [[0.95, C.pavement], [0.6, C.road]]) {
+    for (let i = 1; i < line.length; i++) {
+      const a = line[i - 1], b = line[i]
+      poly(tile(Math.min(a.x, b.x) - w, Math.min(a.y, b.y) - w, Math.max(a.x, b.x) + w, Math.max(a.y, b.y) + w), colour)
+    }
   }
-  ctx.globalAlpha = 1
-  // Its project, in its colour, and which worktree (or how many).
-  const bold = '700 11.5px system-ui, sans-serif', mono = '500 10.5px ui-monospace, monospace'
-  if (!lot.project) return label(T.nobody, cx, y + TILE_H - 22, 0, 0.45, '500 11px system-ui, sans-serif')
-  const tags = [...new Set(lot.agents.map((a) => a.tag))]
-  if (lot.agents.length > MAX_FIGURES) pill(T.more(lot.agents.length - MAX_FIGURES), cx + 80, y + 92)
-  label(fit(lot.project, TILE_W - 10, bold), cx, y + TILE_H - 30, 0, 1, bold, shade(roof, isDark ? 0.25 : -0.15))
-  const under = tags.length > 1 ? T.worktrees(tags.length) : tags[0] !== lot.project ? tags[0] : T.agents(lot.agents.length)
-  label(fit(under, TILE_W - 10, mono), cx, y + TILE_H - 15, 0, 0.75, mono)
+  for (let i = 1; i < line.length; i++) {
+    const a = line[i - 1], b = line[i], d = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d
+    for (let k = 0.9; k < d - 0.9; k += 1.1) {
+      const p = { x: a.x + ux * k, y: a.y + uy * k }, q = { x: a.x + ux * (k + 0.5), y: a.y + uy * (k + 0.5) }
+      poly(tile(Math.min(p.x, q.x) - 0.05, Math.min(p.y, q.y) - 0.05, Math.max(p.x, q.x) + 0.05, Math.max(p.y, q.y) + 0.05), C.lane)
+    }
+  }
+  for (const b of scene.blocks) {
+    const { x0, y0, x1, y1 } = b.area, green = b.kind === 'district' || b.kind === 'park'
+    poly(tile(x0, y0, x1, y1), green ? C.grass : C.lot)
+    if (b.kind === 'district') poly(tile(x0 + 0.3, y0 + 0.2, x1 - 0.3, y1 - 0.25), C.lot)
+    if (b.kind === 'plaza') for (let k = 1; k < 7; k++) poly(tile(x0 + k, y0 + 0.2, x0 + k + 0.04, y1 - 0.2), C.curb)
+    if (b.kind === 'park') { poly(tile(x0 + 1.2, y0 + 1, x0 + 4.6, y0 + 2.8), C.water) }
+    ctx.strokeStyle = C.curb; ctx.lineWidth = 1.2; ctx.beginPath(); tile(x0, y0, x1, y1).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke()
+  }
 }
 
-function factory(P, busy, t, isDark, roof) {
-  const brick = '#a4513b', [a, b, c, d, h] = [-5, 2.5, -5.5, -1.8, 24]
-  const stacks = [[-4.2, 42], [-2.3, 48]]
-  for (const [gx, top] of stacks) chimney(P(gx, c + 0.8, h), P(gx, c + 0.8, top), brick)
-  box(P, a, b, c, d, 0, h, brick)
-  const lit = busy ? '#ffd36b' : isDark ? '#2a2f38' : '#9aa6b5'
-  for (let i = 0; i < 4; i++) { const gx = a + 0.45 + i * 1.85; quad([P(gx, d, 9), P(gx + 1.05, d, 9), P(gx + 1.05, d, 17), P(gx, d, 17)], lit) }
-  for (let i = 0; i < 2; i++) { const gy = c + 0.5 + i * 1.75; quad([P(b, gy, 9), P(b, gy + 1, 9), P(b, gy + 1, 17), P(b, gy, 17)], lit) }
-  // A saw-tooth roof, its glass lit while someone works, and a stripe of the project's colour.
-  const teeth = 3, w = (b - a) / teeth
+// --- buildings ---
+/** Trabajando: a brick factory with a saw-tooth roof and lit windows, its chimneys smoking with the work inside. */
+function factory(b) {
+  const { x0, y0 } = b.area, f = { x0: x0 + 0.5, y0: y0 + 0.4, x1: x0 + 5.6, y1: y0 + 2.9 }, h = 40, n = b.agents.length
+  const stacks = [[f.x0 + 0.6, 92], [f.x0 + 1.7, 104], [f.x0 + 2.8, 86]]
+  for (const [x, top] of stacks) chimney(x, f.y0 + 0.5, h, top)
+  box(f.x0, f.y0, f.x1, f.y1, 0, h, BRICK)
+  for (let row = 0; row < 2; row++) {
+    const z = 8 + row * 15
+    for (let i = 0; i < 6; i++) { const x = f.x0 + 0.3 + i * 0.82; if (row === 0 && (i === 2 || i === 3)) continue; poly(front(f.y1, x, x + 0.48, z, z + 9), n && (i + row) % 4 ? C.lit : C.unlit) }
+    for (let i = 0; i < 2; i++) { const y = f.y0 + 0.4 + i * 1.05; poly(side(f.x1, y, y + 0.5, z, z + 9), n && (i + row) % 3 ? C.lit : C.unlit) }
+  }
+  poly(front(f.y1, f.x0 + 1.95, f.x0 + 3.05, 0, 17), '#333')
+  gear(...P(f.x0 + 2.5, f.y1, 29), n ? t * 0.8 : 0)
+  const teeth = 3, w = (f.x1 - f.x0) / teeth
   for (let i = 0; i < teeth; i++) {
-    const a0 = a + i * w, a1 = a0 + w
-    quad([P(a0, c, h), P(a1, c, h + 8), P(a1, d, h + 8), P(a0, d, h)], isDark ? '#5a5a5c' : '#a3a3a3')
-    quad([P(a1, c, h), P(a1, d, h), P(a1, d, h + 8), P(a1, c, h + 8)], busy ? '#f2c25f' : isDark ? '#30343c' : '#8c97a5')
-    quad([P(a0, d, h), P(a1, d, h + 8), P(a1, d, h)], shade(brick, -0.35))
+    const a0 = f.x0 + i * w, a1 = a0 + w
+    poly([P(a0, f.y0, h), P(a1, f.y0, h + 12), P(a1, f.y1, h + 12), P(a0, f.y1, h)], C === palette(true) ? '#5c5c5c' : '#9e9e9e')
+    poly(side(a1, f.y0, f.y1, h, h + 12), n ? C.lit : C.unlit)
+    poly([P(a0, f.y1, h), P(a1, f.y1, h + 12), P(a1, f.y1, h)], shade(BRICK, -0.35))
   }
-  quad([P(a, d, h - 3), P(b, d, h - 3), P(b, d, h), P(a, d, h)], roof)
   // More work, more smoke.
-  if (!busy) return
-  for (const [n, [gx, top]] of stacks.entries()) {
-    const [bx, by] = P(gx, c + 0.8, top + 2)
-    for (let k = 0; k < 4; k++) {
-      const life = (t * 0.3 + k / 4 + n * 0.37) % 1, r = 3 + life * 8
-      ctx.globalAlpha = 0.45 * (1 - life) * Math.min(1, life * 8)
-      oval(bx + life * 22 + Math.sin(t + k) * 2, by - life * 30, r, r, isDark ? '#cfcfcf' : '#9a9a9a')
+  if (!n || still) return
+  const lit = Math.min(3, 1 + Math.floor(n / 4)), puffs = Math.min(9, 2 + Math.floor(n / 2))
+  stacks.slice(0, lit).forEach(([x, top], k) => {
+    const [bx, by] = P(x, f.y0 + 0.5, top + 2)
+    for (let i = 0; i < puffs; i++) {
+      const life = (t * 0.32 + i / puffs + k * 0.37) % 1, r = px(4 + life * 12)
+      ctx.globalAlpha = 0.5 * (1 - life) * Math.min(1, life * 8)
+      oval(bx + px(life * 30 + Math.sin(t * 0.9 + i) * 3), by - px(life * 64), r, r, C.smoke)
     }
     ctx.globalAlpha = 1
-  }
+  })
 }
-function chimney([x, bottom], [, top], brick) {
-  const r = 4.5, g = ctx.createLinearGradient(x - r, 0, x + r, 0)
-  g.addColorStop(0, shade(brick, -0.1)); g.addColorStop(1, shade(brick, -0.45))
+function chimney(gx, gy, z0, z1) {
+  const [x, bottom] = P(gx, gy, z0), [, top] = P(gx, gy, z1), r = px(6.5), g = ctx.createLinearGradient(x - r, 0, x + r, 0)
+  g.addColorStop(0, shade(BRICK, -0.15)); g.addColorStop(1, shade(BRICK, -0.45))
   ctx.fillStyle = g; ctx.fillRect(x - r, top, 2 * r, bottom - top)
-  ctx.fillStyle = '#ddd'; ctx.fillRect(x - r, top + 4, 2 * r, 3)
-  oval(x, top, r, r / 2, '#1d1d1d')
+  ctx.fillStyle = '#d9d9d9'; ctx.fillRect(x - r, top + px(5), 2 * r, px(4))
+  oval(x, top, r, r / 2, '#1f1f1f')
+}
+function gear(x, y, a) {
+  ctx.save(); ctx.translate(x, y); ctx.rotate(a); ctx.fillStyle = '#c7c7c7'
+  for (let i = 0; i < 8; i++) { ctx.rotate(Math.PI / 4); ctx.fillRect(-px(1.8), -px(8.5), px(3.6), px(4)) }
+  ctx.beginPath(); ctx.arc(0, 0, px(6), 0, Math.PI * 2); ctx.fill()
+  ctx.fillStyle = shade(BRICK, -0.3); ctx.beginPath(); ctx.arc(0, 0, px(2.4), 0, Math.PI * 2); ctx.fill(); ctx.restore()
 }
 
-function plaza(P, t, isDark, roof) {
-  // A fountain in the middle, its jet playing; a lamp post and a tree at the sides.
-  const [fx, fy] = P(-2.6, -2.6)
-  oval(fx, fy + 3, 31, 15, isDark ? '#6b645b' : '#b9ad99')
-  oval(fx, fy, 31, 15, isDark ? '#8c847a' : '#d6ccb9')
-  oval(fx, fy, 26, 12, isDark ? '#2f5d86' : '#7fb3dd')
-  oval(fx - 6, fy - 2, 9, 3, isDark ? 'rgb(255 255 255 / .12)' : 'rgb(255 255 255 / .35)')
-  ctx.fillStyle = isDark ? '#8c847a' : '#cbbfa9'; ctx.fillRect(fx - 2.5, fy - 20, 5, 20)
-  oval(fx, fy - 20, 9, 4, isDark ? '#8c847a' : '#d6ccb9')
-  for (let k = 0; k < 8; k++) {
-    const life = still ? k / 8 : (t * 0.9 + k / 8) % 1, side = k % 2 ? 1 : -1
-    oval(fx + side * life * 15, fy - 24 - Math.sin(life * Math.PI) * 10 + life * 10, 1.4, 1.4, isDark ? '#9cc9f0' : '#4f93cf')
+/** Te necesitan: a square with a fountain and a bell tower whose bell swings while someone is waiting for you. */
+function plaza(b) {
+  const { x0, y0 } = b.area, n = b.agents.length
+  // The fountain.
+  const [fx, fy] = P(x0 + 4.4, y0 + 1.9), rx = 1.35 * u * Math.SQRT2
+  oval(fx, fy + px(4), rx, rx / 2, shade(C.stone.length === 7 ? C.stone : '#8c847a', -0.25))
+  oval(fx, fy, rx, rx / 2, C.stone)
+  oval(fx, fy, rx * 0.84, rx * 0.42, C.water)
+  ctx.fillStyle = C.stone; ctx.fillRect(fx - px(3), fy - px(20), px(6), px(20)); oval(fx, fy - px(20), px(9), px(4), C.stone)
+  for (let k = 0; k < 10; k++) {
+    const life = still ? k / 10 : (t * 0.9 + k / 10) % 1, dir = k % 2 ? 1 : -1
+    oval(fx + dir * px(life * 18), fy - px(24 + Math.sin(life * Math.PI) * 12 - life * 14), px(1.6), px(1.6), '#9cc9f0')
   }
-  const [lx, ly] = P(3.6, -5)
-  ctx.fillStyle = isDark ? '#55595f' : '#6b7078'; ctx.fillRect(lx - 1, ly - 40, 2, 40)
-  oval(lx, ly - 42, 4.5, 4.5, '#ffd36b')
-  const [tx, ty] = P(-5.4, 0.6)
-  ctx.fillStyle = '#6b4a30'; ctx.fillRect(tx - 2, ty - 18, 4, 18)
-  oval(tx, ty - 28, 13, 13, isDark ? '#3f7a4c' : '#67a673')
-  oval(tx - 4, ty - 32, 6, 6, isDark ? '#4b8c58' : '#7dbb88')
-  // A notice board in the project's colour: "come and see".
-  box(P, 1.8, 3.4, -6, -5.6, 0, 22, roof)
-  ctx.fillStyle = '#fff'; ctx.font = '900 11px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-  const [nx, ny] = P(2.6, -5.6, 13); ctx.fillText('!', nx, ny)
+}
+function bellTower(b) {
+  const { x0, y0 } = b.area, n = b.agents.length, x = x0 + 0.5, y = y0 + 0.5, s = 1.5
+  box(x, y, x + s, y + s, 0, 70, C.stone)
+  box(x - 0.1, y - 0.1, x + s + 0.1, y + s + 0.1, 70, 4, shade(C.stone, -0.2).startsWith('rgb') ? '#6f6a62' : '#6f6a62')
+  // The belfry: dark arches and the bell, swinging while someone waits.
+  poly(front(y + s, x + 0.2, x + s - 0.2, 76, 96), '#2a2522'); poly(side(x + s, y + 0.2, y + s - 0.2, 76, 96), '#211d1a')
+  const [bx, by] = P(x + s / 2, y + s, 92), swing = n && !still ? Math.sin(t * 6) * 0.45 : 0
+  ctx.save(); ctx.translate(bx, by); ctx.rotate(swing); ctx.fillStyle = '#e0b13c'
+  ctx.beginPath(); ctx.moveTo(-px(5), px(10)); ctx.quadraticCurveTo(-px(5), -px(2), 0, -px(2)); ctx.quadraticCurveTo(px(5), -px(2), px(5), px(10)); ctx.closePath(); ctx.fill()
+  ctx.restore()
+  box(x - 0.1, y - 0.1, x + s + 0.1, y + s + 0.1, 96, 4, '#6f6a62')
+  const [tx, ty] = P(x + s / 2, y + s / 2, 128), corners = [P(x - 0.1, y - 0.1, 100), P(x + s + 0.1, y - 0.1, 100), P(x + s + 0.1, y + s + 0.1, 100), P(x - 0.1, y + s + 0.1, 100)]
+  poly([corners[1], corners[2], [tx, ty]], shade('#b5493b', -0.35)); poly([corners[2], corners[3], [tx, ty]], '#b5493b')
+  // Rings in the air while it swings.
+  if (n && !still) for (let k = 0; k < 2; k++) {
+    const life = (t * 0.8 + k / 2) % 1
+    ctx.strokeStyle = `rgb(229 72 77 / ${0.8 * (1 - life)})`; ctx.lineWidth = 1.5
+    ctx.beginPath(); ctx.arc(bx, by + px(4), px(10 + life * 22), -Math.PI * 0.85, -Math.PI * 0.15); ctx.stroke()
+  }
 }
 
-function house(P, roof, isDark) {
-  const [a, b, c, d, h, r] = [-4.5, 1.5, -5.5, -1.5, 30, 14], mid = (c + d) / 2
-  const wall = isDark ? '#bdb6aa' : '#efe9dd', side = isDark ? '#948d82' : '#d2cabb'
-  quad([P(a, c, h), P(b, c, h), P(b, mid, h + r), P(a, mid, h + r)], shade(roof, -0.35))
-  quad([P(a, d, 0), P(b, d, 0), P(b, d, h), P(a, d, h)], wall)
-  quad([P(b, c, 0), P(b, d, 0), P(b, d, h), P(b, c, h)], side)
-  quad([P(b, c, h), P(b, d, h), P(b, mid, h + r)], side)
-  quad([P(a, d, h), P(b, d, h), P(b, mid, h + r), P(a, mid, h + r)], roof)
-  const lit = isDark ? '#5c5340' : '#f4e3b5'
-  for (const gx of [-3.8, 0]) quad([P(gx, d, 12), P(gx + 1.3, d, 12), P(gx + 1.3, d, 21), P(gx, d, 21)], lit)
-  quad([P(b, c + 1.2, 12), P(b, c + 2.6, 12), P(b, c + 2.6, 21), P(b, c + 1.2, 21)], lit)
-  quad([P(-2, d, 0), P(-0.7, d, 0), P(-0.7, d, 16), P(-2, d, 16)], shade(roof, -0.5))
+/** A finished agent's little house in its project's colours, with a lit round window and the door it stands at. */
+function pod(r, roof) {
+  const h = 15, mid = (r.y0 + r.y1) / 2
+  box(r.x0, r.y0, r.x1, r.y1, 0, h, C.wall.length === 7 ? C.wall : '#cccccc')
+  poly([P(r.x0, r.y0, h), P(r.x1, r.y0, h), P(r.x1, mid, h + 10), P(r.x0, mid, h + 10)], roof)
+  poly([P(r.x0, r.y1, h), P(r.x1, r.y1, h), P(r.x1, mid, h + 10), P(r.x0, mid, h + 10)], shade(roof, -0.22))
+  poly([P(r.x1, r.y0, h), P(r.x1, r.y1, h), P(r.x1, mid, h + 10)], C.side)
+  poly(front(r.y1, (r.x0 + r.x1) / 2 - 0.22, (r.x0 + r.x1) / 2 + 0.22, 0, 9), shade(roof, -0.45))
+  const [wx, wy] = P(r.x1, mid, 8.5); oval(wx, wy, px(2.6), px(3), C.lit)
+}
+function tree(gx, gy, r) {
+  box(gx - 0.1, gy - 0.1, gx + 0.1, gy + 0.1, 0, r + 8, shade(WOOD, -0.3).startsWith('rgb') ? '#553f2e' : '#553f2e')
+  const [x, y] = P(gx, gy, r + 20)
+  oval(x, y, px(r), px(r), LEAF); oval(x - px(r * 0.1), y - px(r * 0.35), px(r * 0.5), px(r * 0.4), 'rgb(255 255 255 / .12)')
+}
+function bench(gx, gy) {
+  box(gx, gy, gx + 1.6, gy + 0.35, 0, 6, WOOD); box(gx, gy - 0.2, gx + 1.6, gy - 0.05, 0, 12, '#5f4b37')
+}
+function lamp(gx, gy) {
+  box(gx, gy, gx + 0.12, gy + 0.12, 0, 44, '#737373')
+  const [x, y] = P(gx + 0.06, gy + 0.06, 46), g = ctx.createRadialGradient(x, y, 0, x, y, px(12))
+  g.addColorStop(0, 'rgb(255 204 107 / .45)'); g.addColorStop(1, 'rgb(255 204 107 / 0)')
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, px(12), 0, Math.PI * 2); ctx.fill(); oval(x, y, px(3.5), px(3.5), C.lit)
 }
 
-/** A place's sign, like a street sign: a dot of its colour, its name and how many are there. */
-function sign({ place, x, y }, isDark) {
-  const text = T.places[place.name].toUpperCase(), n = String(place.count), font = '700 10.5px ui-monospace, monospace'
+// --- labels ---
+function pill(text, x, y, { font = '600 9.5px ui-monospace, monospace', fill = C.label, ink = C.ink, edge = true, radius, align = 'center' } = {}) {
   ctx.font = font
-  const w = ctx.measureText(text).width + ctx.measureText(n).width + 40
-  ctx.fillStyle = isDark ? 'rgb(15 15 15 / .85)' : 'rgb(255 255 255 / .94)'
-  ctx.strokeStyle = isDark ? '#5c5c5c' : '#bdbdbd'; ctx.lineWidth = 1
-  ctx.beginPath(); ctx.roundRect(x, y + 3, w, 21, 6); ctx.fill(); ctx.stroke()
-  oval(x + 11, y + 13.5, 4, 4, { working: '#f0a73a', needs: '#e5484d', done: '#46a758' }[place.name])
-  ctx.fillStyle = getComputedStyle(document.body).color; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'
-  ctx.fillText(text, x + 21, y + 14); ctx.globalAlpha = 0.6; ctx.fillText(n, x + w - 8 - ctx.measureText(n).width, y + 14); ctx.globalAlpha = 1
+  const w = ctx.measureText(text).width + 10, h = 15
+  const left = Math.max(3, Math.min(W - w - 3, align === 'center' ? x - w / 2 : align === 'right' ? x - w : x))   // never off the sidebar
+  ctx.fillStyle = fill; ctx.beginPath(); ctx.roundRect(left, y - h / 2, w, h, radius ?? h / 2); ctx.fill()
+  if (edge) { ctx.strokeStyle = C.edge; ctx.lineWidth = 0.6; ctx.stroke() }
+  ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, left + w / 2, y + 0.5)
+  return w
 }
-
-/** Where each lot's agents stand, in front of its building; the walk starts from wherever they stood. */
-function spots({ lot, x, y }) {
-  const cx = x + TILE_W / 2, shown = lot.agents.slice(0, MAX_FIGURES), mixed = new Set(lot.agents.map((a) => a.tag)).size > 1
-  return shown.map((agent, i) => ({ agent, x: cx + (i - (shown.length - 1) / 2) * 38, feet: y + 120, tag: mixed ? agent.tag : null, row: i % 2 }))
-}
-
-function figure({ agent, x, feet, moving, tag, row }, now, t) {
-  const style = kindStyle(agent.kind), p = moving ? 'idle' : pose(agent, now), seed = (agent.id ?? agent.tag).length % 6
-  const art = sprite(p, style.color)
-  const k = crew === 'blobs' ? 0.17 : 0.215
-  const bob = still ? 0 : moving ? -Math.abs(Math.sin(t * 10)) * 2 : p === 'celebrating' ? -Math.abs(Math.sin(t * 5 + seed)) * 3 : Math.sin(t * 1.8 + seed) * 0.7
-  oval(x, feet, 13, 4, 'rgb(0 0 0 / .25)')
-  let top = feet - 40
-  if (art) {
-    const w = art.width * k, h = art.height * k
-    ctx.save(); ctx.translate(x, feet)
-    if (moving && !still) ctx.rotate(Math.sin(t * 10) * 0.09)   // a waddle on the way
-    ctx.drawImage(art, -w / 2, 6 * k - h + bob, w, h); ctx.restore()
-    top = feet - h + bob
-  }
-  // The pin with the agent's letters, the same in every pose.
-  oval(x + 12, feet - 6, 6.5, 6.5, '#fff'); oval(x + 12, feet - 6, 5.3, 5.3, style.color)
-  ctx.fillStyle = '#fff'; ctx.font = '800 6px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-  ctx.fillText(style.letters, x + 12, feet - 5.6)
-  if (!moving) bubble(p, x, top, t + seed)
-  if (tag) pill(fit(tag, 70, '600 9.5px ui-monospace, monospace'), x, top - (p === 'handRaised' ? 22 : 12) - row * 13)
-  hits.push({ x: x - 16, y: top, w: 32, h: feet - top + 4, agent, pose: moving ? 'walking' : p })
-}
-
-function pill(text, x, y) {
-  ctx.font = '600 9.5px ui-monospace, monospace'
-  const w = ctx.measureText(text).width + 10
-  ctx.fillStyle = 'rgb(15 15 15 / .82)'; ctx.beginPath(); ctx.roundRect(x - w / 2, y - 7, w, 14, 7); ctx.fill()
-  ctx.fillStyle = '#f2f2f2'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, x, y + 0.5)
-}
-
-function bubble(p, x, top, t) {
-  if (p === 'handRaised') {
-    const y = top - 6 + (still ? 0 : Math.sin(t * 3) * 1.2)
-    ctx.fillStyle = '#e5484d'; ctx.beginPath(); ctx.arc(x + 11, y, 7, 0, Math.PI * 2); ctx.fill()
-    ctx.fillStyle = '#fff'; ctx.font = '900 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', x + 11, y + 0.5)
-  } else if (p === 'resting') {
-    for (let i = 0; i < 2; i++) {
-      const k = still ? 0.3 + i * 0.3 : (t * 0.6 + i * 0.5) % 1
-      ctx.globalAlpha = 1 - k; ctx.fillStyle = '#9aa0a6'; ctx.font = `700 ${8 + i * 2}px system-ui, sans-serif`
-      ctx.fillText('z', x + 10 + k * 6, top + 4 - k * 12); ctx.globalAlpha = 1
-    }
-  } else if (p === 'celebrating' && !still) {
-    const colors = ['#ffd43b', '#ff8fab', '#63e6be', '#ffa94d', '#74c0fc']
-    for (let i = 0; i < 7; i++) {
-      const fall = (t * 18 + i * 9) % 34
-      ctx.globalAlpha = 1 - fall / 34; ctx.fillStyle = colors[i % colors.length]
-      ctx.fillRect(x + Math.cos(i * 2.3) * 18, top - 14 + fall, 3, 2); ctx.globalAlpha = 1
-    }
-  }
-}
-
-function label(text, x, y, size, alpha, font, color) {
-  ctx.globalAlpha = alpha; ctx.fillStyle = color ?? getComputedStyle(document.body).color
-  ctx.font = font ?? `600 ${size}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
-  ctx.fillText(text, x, y); ctx.globalAlpha = 1
+/** A billboard over a place: a dot of its colour, its name and how many are there. */
+function billboard(place, [x, y]) {
+  const text = `${T.places[place].toUpperCase()}  ${scene.counts[place]}`, font = '700 10px ui-monospace, monospace'
+  ctx.font = font
+  const w = ctx.measureText(text).width + 30
+  ctx.fillStyle = C.label; ctx.strokeStyle = C.edge; ctx.lineWidth = 0.8
+  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 6); ctx.fill(); ctx.stroke()
+  oval(x - w / 2 + 11, y, 4, 4, { working: '#f0a73a', needs: '#e5484d', done: '#46a758' }[place])
+  ctx.fillStyle = C.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, x - w / 2 + 20, y + 0.5)
 }
 function fit(text, width, font) {
   ctx.font = font
@@ -277,42 +263,128 @@ function fit(text, width, font) {
   while (s.length > 1 && ctx.measureText(s + '…').width > width) s = s.slice(0, -1)
   return s + '…'
 }
-function shade(hex, by) {
-  const n = parseInt(hex.slice(1), 16), f = (c) => Math.round(by < 0 ? c * (1 + by) : c + (255 - c) * by)
-  return `rgb(${f(n >> 16)} ${f((n >> 8) & 255)} ${f(n & 255)})`
+
+// --- people ---
+function figure(p, now) {
+  const { agent } = p, style = kindStyle(agent.kind), seed = (agent.id ?? agent.tag).length % 6
+  const shown = p.walking ? 'idle' : pose(agent, now), art = sprite(shown, style.color)
+  const k = ((crew === 'blobs' ? 0.17 : 0.215) * u) / 18
+  const [x, feet] = P(p.x, p.y)
+  const bob = still ? 0 : p.walking ? -Math.abs(Math.sin(t * 10)) * 2 : shown === 'celebrating' ? -Math.abs(Math.sin(t * 5 + seed)) * 3 : Math.sin(t * 1.8 + seed) * 0.7
+  oval(x, feet, px(13), px(4), 'rgb(0 0 0 / .25)')
+  let top = feet - px(48)
+  if (art) {
+    const w = art.width * k, h = art.height * k
+    ctx.save(); ctx.translate(x, feet)
+    if (p.walking && !still) ctx.rotate(Math.sin(t * 10) * 0.09)   // a waddle on the way
+    if (p.left) ctx.scale(-1, 1)
+    ctx.drawImage(art, -w / 2, 6 * k - h + bob, w, h); ctx.restore()
+    top = feet - h + bob
+  }
+  const r = Math.max(5, px(6.5)), [cx, cy] = [x + px(12), feet - px(6)]
+  oval(cx, cy, r, r, '#fff'); oval(cx, cy, r * 0.82, r * 0.82, style.color)
+  ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.max(5.5, r * 0.95)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
+  ctx.fillText(style.letters, cx, cy + 0.4)
+  if (!p.walking) bubble(shown, x, top, t + seed)
+  hits.push({ x: x - px(18), y: top, w: px(36), h: feet - top + 4, agent, pose: p.walking ? 'walking' : shown })
+  return { x, top, shown }
+}
+function bubble(p, x, top, tt) {
+  if (p === 'handRaised') {
+    const y = top - 7 + (still ? 0 : Math.sin(tt * 3) * 1.2)
+    oval(x + px(11), y, 7, 7, '#e5484d')
+    ctx.fillStyle = '#fff'; ctx.font = '900 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', x + px(11), y + 0.5)
+  } else if (p === 'resting') {
+    for (let i = 0; i < 2; i++) {
+      const k = still ? 0.3 + i * 0.3 : (tt * 0.6 + i * 0.5) % 1
+      ctx.globalAlpha = 1 - k; ctx.fillStyle = '#9aa0a6'; ctx.font = `700 ${8 + i * 2}px system-ui, sans-serif`
+      ctx.fillText('z', x + px(10) + k * 6, top + 4 - k * 12); ctx.globalAlpha = 1
+    }
+  } else if (p === 'celebrating' && !still) {
+    const confetti = ['#ffd43b', '#ff8fab', '#63e6be', '#ffa94d', '#74c0fc']
+    for (let i = 0; i < 7; i++) {
+      const fall = (tt * 18 + i * 9) % 34
+      ctx.globalAlpha = 1 - fall / 34; ctx.fillStyle = confetti[i % confetti.length]
+      ctx.fillRect(x + Math.cos(i * 2.3) * px(18), top - 14 + fall, 3, 2); ctx.globalAlpha = 1
+    }
+  }
 }
 
-const at = new Map()   // where each agent stands now: a change of place is a walk from here
-let last = 0, lastWidth = 0
+/** Each agent's label over its head: its project, or its worktree where the project has more than one in town. */
+function labelOf(agent) {
+  const worktrees = new Set(town.agents.filter((a) => a.project === agent.project).map((a) => a.tag))
+  return worktrees.size > 1 ? agent.tag : agent.project
+}
+
+// --- a frame ---
+let last = 0
 function frame(ms) {
   requestAnimationFrame(frame)
   if (ms - last < 66) return   // about 15 frames a second: a sidebar, not a game
-  const dt = Math.min(0.2, (ms - last) / 1000)
   last = ms
-  const width = document.body.clientWidth, { signs, tiles, height } = layout(width), dpr = devicePixelRatio || 1
+  const width = document.body.clientWidth, height = frameTown(width), dpr = devicePixelRatio || 1
   if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
     canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); canvas.style.height = `${height}px`
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, height)
   hits = []
-  const now = Date.now(), t = still ? 0.4 : ms / 1000, isDark = dark(), snap = still || width !== lastWidth
-  lastWidth = width
-  const people = []
-  for (const tl of tiles) { tile(tl, t, isDark); people.push(...spots(tl)) }
-  for (const s of signs) sign(s, isDark)
-  for (const p of people) {
-    const from = p.agent.id && !snap ? at.get(p.agent.id) : null
-    const step = from ? walk(from, { x: p.x, y: p.feet }, dt) : { x: p.x, y: p.feet, moving: false }
-    if (p.agent.id) at.set(p.agent.id, step)
-    Object.assign(p, { x: step.x, feet: step.y, moving: step.moving })
+  const now = Date.now(), dark = isDark()
+  C = palette(dark); t = still ? 0.4 : ms / 1000
+  ground()
+  // Back to front, so nearer things cover farther ones.
+  const things = []
+  const depth = (x, y) => x + y
+  for (const b of scene.blocks) {
+    const { x0, y0, x1, y1 } = b.area
+    if (b.kind === 'factory') things.push([depth(x0 + 3, y0 + 1.6), () => factory(b)], [depth(x1 - 0.8, y0 + 0.6), () => lamp(x1 - 0.8, y0 + 0.6)])
+    if (b.kind === 'plaza') things.push([depth(x0 + 4.4, y0 + 1.9), () => plaza(b)], [depth(x0 + 1.2, y0 + 1.2), () => bellTower(b)],
+      [depth(x1 - 0.9, y0 + 0.8), () => tree(x1 - 0.9, y0 + 0.8, 11)], [depth(x1 - 1.8, y0 + 3), () => bench(x1 - 1.8, y0 + 3)])
+    if (b.kind === 'park') things.push([depth(x0 + 5.6, y0 + 1.2), () => tree(x0 + 5.6, y0 + 1.2, 15)], [depth(x0 + 1.2, y0 + 5.4), () => tree(x0 + 1.2, y0 + 5.4, 12)],
+      [depth(x0 + 3, y0 + 4.4), () => bench(x0 + 3, y0 + 4.4)], [depth(x1 - 1, y1 - 1.6), () => lamp(x1 - 1, y1 - 1.6)])
+    if (b.kind === 'district') {
+      for (const s of b.spots) things.push([depth((s.pod.x0 + s.pod.x1) / 2, (s.pod.y0 + s.pod.y1) / 2), () => pod(s.pod, colours.get(s.project) ?? HUES[0])])
+      if (b.used < 2) {
+        const y = y0 + 0.15 + 1.5 * 3.4
+        things.push([depth(x0 + 1.3, y), () => tree(x0 + 1.3, y, 13)], [depth(x0 + 5.6, y - 0.6), () => tree(x0 + 5.6, y - 0.6, 11)], [depth(x0 + 2.8, y + 0.4), () => bench(x0 + 2.8, y + 0.4)])
+      }
+    }
   }
-  const here = new Set(people.map((p) => p.agent.id))
-  for (const id of at.keys()) if (!here.has(id)) at.delete(id)
-  people.sort((a, b) => a.feet - b.feet).forEach((p) => figure(p, now, t))
+  const people = []
+  for (const b of scene.blocks) for (const s of b.spots) {
+    const w = s.agent.id && walks.get(s.agent.id), elapsed = w ? (ms - w.start) / 1000 : 0
+    const on = w && !still ? walking(w.path, elapsed) : null
+    if (w && !on) walks.delete(s.agent.id)
+    const ahead = on && walking(w.path, elapsed + 0.1)
+    people.push(on ? { ...s, x: on.x, y: on.y, walking: true, left: ahead && ahead.x - ahead.y < on.x - on.y } : s)
+  }
+  const drawn = []
+  for (const p of people) things.push([depth(p.x, p.y), () => drawn.push({ p, ...figure(p, now) })])
+  things.sort((a, b) => a[0] - b[0]).forEach(([, draw]) => draw())
+  // Over everything: the places' billboards, the districts' names, everyone's label and the «+N».
+  const [f, q] = scene.blocks
+  billboard('working', P(f.area.x0 + 3, f.area.y0 + 1.6, 128))
+  billboard('needs', P(q.area.x0 + 1.25, q.area.y0 + 1.25, 146))
+  const homes = scene.blocks.filter((b) => b.place === 'done')
+  billboard('done', P(homes[0].area.x0 + 0.6, homes[0].area.y0 + 0.6, 58))
+  for (const b of homes) for (const band of b.bands ?? []) {
+    const roof = colours.get(band.project) ?? HUES[0], mid = b.area.y0 + 0.15 + (band.slot + band.rows / 2) * 3.4
+    const right = b.index % 2 === 1, [x, y] = right ? P(b.area.x1 + 0.3, mid) : P(b.area.x0 - 0.3, mid)
+    const room = Math.max(44, Math.min(150, (right ? W - x : x) - 16))   // a narrow sidebar shortens the name, never covers the houses
+    pill(fit(band.project, room, '700 9px ui-monospace, monospace'), x, y, { font: '700 9px ui-monospace, monospace', fill: shade(roof, -0.25), ink: '#fff', edge: false, radius: 4, align: right ? 'left' : 'right' })
+  }
+  for (const { p, x, top, shown } of drawn) {
+    if (p.walking || (p.pod && !mixed(p.agent))) continue
+    pill(fit(labelOf(p.agent), Math.max(40, 2.6 * 1.95 * u), '600 9px ui-monospace, monospace'), x, top - (shown === 'handRaised' ? 20 : 9), { font: '600 9px ui-monospace, monospace' })
+  }
+  for (const b of scene.blocks) if (b.hidden) {
+    const [x, y] = P(b.area.x1 - 0.5, b.area.y1 - 0.5, 14)
+    pill(`+${b.hidden}`, x, y, { font: '800 10.5px system-ui, sans-serif', fill: '#595959', ink: '#fff', edge: false })
+  }
 }
+const mixed = (agent) => new Set(town.agents.filter((a) => a.project === agent.project && a.state === agent.state).map((a) => a.tag)).size > 1
 
 // --- around the canvas: legend, words for screen readers, the hover card ---
-function describe(agent, p) {
+function describe(p) {
   return p === 'walking' ? T.walking : p === 'typing' ? T.working : p === 'handRaised' ? T.needs : p === 'celebrating' ? T.done : T.napping
 }
 function chrome() {
@@ -322,37 +394,51 @@ function chrome() {
     i.style.background = s.color; i.textContent = s.letters; span.append(i, s.name); return span
   }), Object.assign(document.createElement('span'), { textContent: `❗ ${T.needsYou}` }))
   const empty = document.getElementById('empty')
-  empty.hidden = town.agents.length > 0; empty.textContent = T.empty
+  if (!empty.dataset.error) { empty.hidden = town.agents.length > 0; empty.textContent = T.empty }
   const now = Date.now()
   document.getElementById('spoken').replaceChildren(...town.agents.map((a) => {
-    const li = document.createElement('li'); li.textContent = `${kindStyle(a.kind).name}, ${a.project} · ${a.tag}: ${describe(a, pose(a, now))}${a.task ? ` · ${a.task}` : ''}`; return li
+    const li = document.createElement('li'); li.textContent = `${kindStyle(a.kind).name}, ${a.project} · ${a.tag}: ${describe(pose(a, now))}${a.task ? ` · ${a.task}` : ''}`; return li
   }))
   canvas.setAttribute('aria-label', T.title)
 }
 canvas.addEventListener('mousemove', (e) => {
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top
-  const hit = hits.find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h)
+  const hit = [...hits].reverse().find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h)
   tip.hidden = !hit
   if (!hit) return
-  const s = kindStyle(hit.agent.kind)
+  const s = kindStyle(hit.agent.kind), what = hit.agent.task ?? hit.agent.title
   tip.replaceChildren(
-    Object.assign(document.createElement('strong'), { textContent: `${s.name} · ${describe(hit.agent, hit.pose)}` }),
+    Object.assign(document.createElement('strong'), { textContent: `${s.name} · ${describe(hit.pose)}` }),
     document.createElement('br'),
     Object.assign(document.createElement('span'), { textContent: `${hit.agent.project} · ${hit.agent.tag}` }),
-    ...(hit.agent.task ?? hit.agent.title ? [document.createElement('br'), Object.assign(document.createElement('span'), { textContent: hit.agent.task ?? hit.agent.title })] : []))
+    ...(what ? [document.createElement('br'), Object.assign(document.createElement('span'), { textContent: what })] : []))
   tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 230)}px`; tip.style.top = `${e.clientY + 14}px`
 })
 canvas.addEventListener('mouseleave', () => { tip.hidden = true })
 
-// --- data: ask the worker, again whenever it says something changed ---
+// --- data: ask the worker, again whenever it says something changed; whoever changed place walks there ---
+function spotsById(s) {
+  const out = new Map()
+  for (const b of s.blocks) for (const p of b.spots) if (p.agent.id) out.set(p.agent.id, { block: b, x: p.x, y: p.y })
+  return out
+}
 async function refresh() {
+  const empty = document.getElementById('empty')
   try {
     town = await orca.plugin.request('town.state', undefined, { timeoutMs: 20_000 })
+    delete empty.dataset.error
   } catch (error) {
     town = { agents: [] }
-    document.getElementById('empty').textContent = `${T.error} ${error.code ?? error.message}`
+    empty.dataset.error = '1'; empty.hidden = false; empty.textContent = `${T.error} ${error.code ?? error.message}`
   }
-  roofs = new Map([...new Set(town.agents.map((a) => a.project))].map((p, i) => [p, hue(i)]))
+  const before = spotsById(scene)
+  scene = plan(town)
+  colours = new Map([...new Set(town.agents.filter((a) => a.state === 'done').map((a) => a.project))].map((p, i) => [p, HUES[i % HUES.length]]))
+  for (const [id, now] of spotsById(scene)) {
+    const was = before.get(id)
+    if (!was || still || (was.block.kind === now.block.kind && was.block.project === now.block.project)) continue
+    walks.set(id, { path: route(scene.road, was, was.block.gate, now, now.block.gate), start: performance.now() })
+  }
   chrome()
   for (const p of POSES) for (const c of [...new Set(kindsIn(town).map((k) => kindStyle(k).color))]) sprite(p, c)
 }

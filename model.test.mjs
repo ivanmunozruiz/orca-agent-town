@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHEER_MS, kindStyle, kindsIn, lived, places, pose, toTown, walk } from './panel/model.mjs'
+import { CHEER_MS, along, block, gateAt, kindStyle, kindsIn, lived, places, plan, pose, road, route, toTown, walking } from './panel/model.mjs'
 
 const ws = (id, project, terminals, state = 'active', branch = `b-${id}`) => ({ id, name: id, project, branch, status: { state, terminalCount: terminals } })
 
@@ -25,12 +25,34 @@ test('three places: working at the factory, blocked or waiting at the square, do
   assert.deepEqual(places({ agents: [] }).map((p) => p.count), [0, 0, 0])
 })
 
-test('a walk heads straight to its place and arrives exactly; a long one still ends within 3 s', () => {
-  assert.deepEqual(walk({ x: 0, y: 0 }, { x: 30, y: 40 }, 0.1), { x: 13.2, y: 17.6, moving: true })
-  assert.deepEqual(walk({ x: 0, y: 0 }, { x: 3, y: 4 }, 0.1), { x: 3, y: 4, moving: false })
-  let at = { x: 0, y: 0 }, steps = 0
-  while ((at = walk(at, { x: 0, y: 2000 }, 1 / 15)).moving) steps++
-  assert.ok(steps < 3 * 15, `${steps} steps`)
+test('the plan: the factory, the square, then a block per project with someone done, all off the road', () => {
+  const agent = (id, project, state) => ({ id, project, state, tag: 'main' })
+  const many = (n, project, state) => Array.from({ length: n }, (_, i) => agent(`${project}${state}${i}`, project, state))
+  const { blocks, road: line, counts } = plan({ agents: [agent('a', 'api', 'working'), agent('b', 'web', 'done'), agent('c', 'api', 'blocked'),
+    ...many(8, 'api', 'done'), ...many(11, 'web', 'working'), ...many(2, 'cli', 'done')] })
+  const projects = (b) => (b.bands ?? []).map((band) => `${band.project}:${band.slot}+${band.rows}`)
+  // web (1 row) and then cli (1 row) share a block; api needs two rows, so it takes the next one.
+  assert.deepEqual(blocks.map((b) => [b.kind, projects(b), b.spots.length, b.hidden]),
+    [['factory', [], 9, 3], ['plaza', [], 1, 0], ['district', ['web:0+1', 'cli:1+1'], 3, 0], ['district', ['api:0+2'], 6, 2]])
+  assert.deepEqual(counts, { working: 12, needs: 1, done: 11 })
+  for (const b of blocks) {
+    // Every gate is on the road, every spot inside its block, and no two blocks share ground.
+    const onRoad = along(line, gateAt(line, b.gate))
+    assert.ok(Math.hypot(onRoad.x - b.gate.x, onRoad.y - b.gate.y) < 1e-9, `${b.kind} gate off the road`)
+    for (const s of b.spots) assert.ok(s.x > b.area.x0 && s.x < b.area.x1 && s.y > b.area.y0 && s.y < b.area.y1, `${b.kind} spot outside`)
+    for (const o of blocks) if (o !== b) assert.ok(o.area.x0 >= b.area.x1 || o.area.x1 <= b.area.x0 || o.area.y0 >= b.area.y1 || o.area.y1 <= b.area.y0)
+  }
+  assert.deepEqual(plan({ agents: [] }).blocks.map((b) => b.kind), ['factory', 'plaza', 'park'])
+})
+
+test('a walk goes out of its gate, along the road round every elbow between, and in at the other gate', () => {
+  const line = road(4), a = block(0), d = block(3)
+  const path = route(line, { x: 3, y: 6 }, a.gate, { x: 20, y: 5 }, d.gate)
+  assert.deepEqual(path, [{ x: 3, y: 6 }, { x: 8, y: 4.5 }, { x: 8, y: 8 }, { x: 16, y: 8 }, { x: 16, y: 16 }, { x: 20.5, y: 16 }, { x: 20, y: 5 }])
+  assert.deepEqual(route(line, { x: 20, y: 5 }, d.gate, { x: 3, y: 6 }, a.gate).slice(1, -1), path.slice(1, -1).reverse())
+  assert.deepEqual(walking(path, 0), { x: 3, y: 6 })
+  assert.equal(walking(path, 7), null)
+  assert.equal(walking([{ x: 0, y: 0 }, { x: 1, y: 0 }], 1.4).y, 0)
 })
 
 test('poses: typing at work, a raised hand when blocked or waiting, a cheer that turns into a nap', () => {
