@@ -1,4 +1,4 @@
-import { KINDS, kindStyle, kindsIn, plan, pose, route, walking } from './model.mjs'
+import { BAND, KINDS, kindStyle, kindsIn, plan, pose, route, walking } from './model.mjs'
 
 const es = (orca.locale ?? navigator.language ?? 'en').toLowerCase().startsWith('es')
 const T = es
@@ -68,7 +68,7 @@ function isDark() {
 }
 
 // --- the camera: the whole town as wide as the sidebar; heights are AgentPilot's points at 18 a grid step ---
-let u = 18, ox = 0, oy = 0, W = 0, C = palette(true), t = 0
+let u = 18, ox = 0, oy = 0, W = 0, dark = true, C = palette(true), t = 0
 const P = (gx, gy, z = 0) => [ox + (gx - gy) * u, oy + ((gx + gy) * u) / 2 - (z * u) / 18]
 function frameTown(width) {
   const xs = [], ys = []
@@ -145,7 +145,7 @@ function factory(b) {
   const teeth = 3, w = (f.x1 - f.x0) / teeth
   for (let i = 0; i < teeth; i++) {
     const a0 = f.x0 + i * w, a1 = a0 + w
-    poly([P(a0, f.y0, h), P(a1, f.y0, h + 12), P(a1, f.y1, h + 12), P(a0, f.y1, h)], C === palette(true) ? '#5c5c5c' : '#9e9e9e')
+    poly([P(a0, f.y0, h), P(a1, f.y0, h + 12), P(a1, f.y1, h + 12), P(a0, f.y1, h)], dark ? '#5c5c5c' : '#9e9e9e')
     poly(side(a1, f.y0, f.y1, h, h + 12), n ? C.lit : C.unlit)
     poly([P(a0, f.y1, h), P(a1, f.y1, h + 12), P(a1, f.y1, h)], shade(BRICK, -0.35))
   }
@@ -178,10 +178,10 @@ function gear(x, y, a) {
 
 /** Te necesitan: a square with a fountain and a bell tower whose bell swings while someone is waiting for you. */
 function plaza(b) {
-  const { x0, y0 } = b.area, n = b.agents.length
+  const { x0, y0 } = b.area
   // The fountain.
   const [fx, fy] = P(x0 + 4.4, y0 + 1.9), rx = 1.35 * u * Math.SQRT2
-  oval(fx, fy + px(4), rx, rx / 2, shade(C.stone.length === 7 ? C.stone : '#8c847a', -0.25))
+  oval(fx, fy + px(4), rx, rx / 2, shade(C.stone, -0.25))
   oval(fx, fy, rx, rx / 2, C.stone)
   oval(fx, fy, rx * 0.84, rx * 0.42, C.water)
   ctx.fillStyle = C.stone; ctx.fillRect(fx - px(3), fy - px(20), px(6), px(20)); oval(fx, fy - px(20), px(9), px(4), C.stone)
@@ -193,7 +193,7 @@ function plaza(b) {
 function bellTower(b) {
   const { x0, y0 } = b.area, n = b.agents.length, x = x0 + 0.5, y = y0 + 0.5, s = 1.5
   box(x, y, x + s, y + s, 0, 70, C.stone)
-  box(x - 0.1, y - 0.1, x + s + 0.1, y + s + 0.1, 70, 4, shade(C.stone, -0.2).startsWith('rgb') ? '#6f6a62' : '#6f6a62')
+  box(x - 0.1, y - 0.1, x + s + 0.1, y + s + 0.1, 70, 4, '#6f6a62')
   // The belfry: dark arches and the bell, swinging while someone waits.
   poly(front(y + s, x + 0.2, x + s - 0.2, 76, 96), '#2a2522'); poly(side(x + s, y + 0.2, y + s - 0.2, 76, 96), '#211d1a')
   const [bx, by] = P(x + s / 2, y + s, 92), swing = n && !still ? Math.sin(t * 6) * 0.45 : 0
@@ -214,7 +214,7 @@ function bellTower(b) {
 /** A finished agent's little house in its project's colours, with a lit round window and the door it stands at. */
 function pod(r, roof) {
   const h = 15, mid = (r.y0 + r.y1) / 2
-  box(r.x0, r.y0, r.x1, r.y1, 0, h, C.wall.length === 7 ? C.wall : '#cccccc')
+  box(r.x0, r.y0, r.x1, r.y1, 0, h, C.wall)
   poly([P(r.x0, r.y0, h), P(r.x1, r.y0, h), P(r.x1, mid, h + 10), P(r.x0, mid, h + 10)], roof)
   poly([P(r.x0, r.y1, h), P(r.x1, r.y1, h), P(r.x1, mid, h + 10), P(r.x0, mid, h + 10)], shade(roof, -0.22))
   poly([P(r.x1, r.y0, h), P(r.x1, r.y1, h), P(r.x1, mid, h + 10)], C.side)
@@ -222,7 +222,7 @@ function pod(r, roof) {
   const [wx, wy] = P(r.x1, mid, 8.5); oval(wx, wy, px(2.6), px(3), C.lit)
 }
 function tree(gx, gy, r) {
-  box(gx - 0.1, gy - 0.1, gx + 0.1, gy + 0.1, 0, r + 8, shade(WOOD, -0.3).startsWith('rgb') ? '#553f2e' : '#553f2e')
+  box(gx - 0.1, gy - 0.1, gx + 0.1, gy + 0.1, 0, r + 8, '#553f2e')
   const [x, y] = P(gx, gy, r + 20)
   oval(x, y, px(r), px(r), LEAF); oval(x - px(r * 0.1), y - px(r * 0.35), px(r * 0.5), px(r * 0.4), 'rgb(255 255 255 / .12)')
 }
@@ -328,8 +328,8 @@ function frame(ms) {
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, height)
   hits = []
-  const now = Date.now(), dark = isDark()
-  C = palette(dark); t = still ? 0.4 : ms / 1000
+  const now = Date.now()
+  dark = isDark(); C = palette(dark); t = still ? 0.4 : ms / 1000
   ground()
   // Back to front, so nearer things cover farther ones.
   const things = []
@@ -344,7 +344,7 @@ function frame(ms) {
     if (b.kind === 'district') {
       for (const s of b.spots) things.push([depth((s.pod.x0 + s.pod.x1) / 2, (s.pod.y0 + s.pod.y1) / 2), () => pod(s.pod, colours.get(s.project) ?? HUES[0])])
       if (b.used < 2) {
-        const y = y0 + 0.15 + 1.5 * 3.4
+        const y = y0 + 0.15 + 1.5 * BAND
         things.push([depth(x0 + 1.3, y), () => tree(x0 + 1.3, y, 13)], [depth(x0 + 5.6, y - 0.6), () => tree(x0 + 5.6, y - 0.6, 11)], [depth(x0 + 2.8, y + 0.4), () => bench(x0 + 2.8, y + 0.4)])
       }
     }
@@ -365,15 +365,25 @@ function frame(ms) {
   billboard('working', P(f.area.x0 + 3, f.area.y0 + 1.6, 128))
   billboard('needs', P(q.area.x0 + 1.25, q.area.y0 + 1.25, 146))
   const homes = scene.blocks.filter((b) => b.place === 'done')
-  billboard('done', P(homes[0].area.x0 + 0.6, homes[0].area.y0 + 0.6, 58))
+  billboard('done', P(homes[0].area.x0 + 3.5, homes[0].area.y0 - 1))   // on the road at the neighbourhoods' gate
   for (const b of homes) for (const band of b.bands ?? []) {
-    const roof = colours.get(band.project) ?? HUES[0], mid = b.area.y0 + 0.15 + (band.slot + band.rows / 2) * 3.4
+    const roof = colours.get(band.project) ?? HUES[0], mid = b.area.y0 + 0.15 + (band.slot + band.rows / 2) * BAND
     const right = b.index % 2 === 1, [x, y] = right ? P(b.area.x1 + 0.3, mid) : P(b.area.x0 - 0.3, mid)
     const room = Math.max(44, Math.min(150, (right ? W - x : x) - 16))   // a narrow sidebar shortens the name, never covers the houses
     pill(fit(band.project, room, '700 9px ui-monospace, monospace'), x, y, { font: '700 9px ui-monospace, monospace', fill: shade(roof, -0.25), ink: '#fff', edge: false, radius: 4, align: right ? 'left' : 'right' })
   }
+  // One label per group: only the first of several in a row from the same project (or worktree) gets one.
+  const named = new Set()
+  for (const b of scene.blocks) {
+    let previous = null
+    for (const s of b.spots) {
+      const name = labelOf(s.agent)
+      if (name !== previous && (b.kind !== 'district' || mixed(s.agent))) named.add(s.agent.id ?? s)
+      previous = name
+    }
+  }
   for (const { p, x, top, shown } of drawn) {
-    if (p.walking || (p.pod && !mixed(p.agent))) continue
+    if (p.walking || !named.has(p.agent.id ?? p)) continue
     pill(fit(labelOf(p.agent), Math.max(40, 2.6 * 1.95 * u), '600 9px ui-monospace, monospace'), x, top - (shown === 'handRaised' ? 20 : 9), { font: '600 9px ui-monospace, monospace' })
   }
   for (const b of scene.blocks) if (b.hidden) {
