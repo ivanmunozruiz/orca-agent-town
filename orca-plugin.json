@@ -1,0 +1,49 @@
+{
+  "$schema": "https://raw.githubusercontent.com/stablyai/orca/main/docs/schemas/plugins/orca-plugin.v2.schema.json",
+  "manifestVersion": 2,
+  "execution": "trusted-worker",
+  "id": "agent-town",
+  "name": "Agent Town",
+  "version": "0.1.0",
+  "description": "Your agents as a little town in the sidebar: a house for each worktree, and a figure for each agent that types while it works, raises its hand when it needs you and cheers when it is done. Read-only: it never types in a terminal.",
+  "author": {
+    "name": "ivanmunozruiz",
+    "url": "https://github.com/ivanmunozruiz"
+  },
+  "license": "MIT",
+  "engines": {
+    "orca": ">=1.4.291"
+  },
+  "pluginApi": 1,
+  "main": "main.mjs",
+  "capabilities": [
+    {
+      "kind": "workspace:read"
+    },
+    {
+      "kind": "agent:read"
+    }
+  ],
+  "contributes": {
+    "events": [
+      {
+        "on": "agent.status.changed"
+      },
+      {
+        "on": "workspace.created"
+      },
+      {
+        "on": "workspace.removed"
+      }
+    ],
+    "panels": [
+      {
+        "id": "town",
+        "title": "Agent Town",
+        "icon": "bot",
+        "entry": "panel/index.html",
+        "whenHidden": "keep"
+      }
+    ]
+  }
+}
