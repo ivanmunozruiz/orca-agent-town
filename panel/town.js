@@ -112,6 +112,7 @@ function tile({ place, lot, x, y }, t, isDark) {
   const bold = '700 11.5px system-ui, sans-serif', mono = '500 10.5px ui-monospace, monospace'
   if (!lot.project) return label(T.nobody, cx, y + TILE_H - 22, 0, 0.45, '500 11px system-ui, sans-serif')
   const tags = [...new Set(lot.agents.map((a) => a.tag))]
+  if (lot.agents.length > MAX_FIGURES) pill(T.more(lot.agents.length - MAX_FIGURES), cx + 80, y + 92)
   label(fit(lot.project, TILE_W - 10, bold), cx, y + TILE_H - 30, 0, 1, bold, shade(roof, isDark ? 0.25 : -0.15))
   const under = tags.length > 1 ? T.worktrees(tags.length) : tags[0] !== lot.project ? tags[0] : T.agents(lot.agents.length)
   label(fit(under, TILE_W - 10, mono), cx, y + TILE_H - 15, 0, 0.75, mono)
@@ -232,7 +233,7 @@ function figure({ agent, x, feet, moving, tag, row }, now, t) {
   ctx.fillStyle = '#fff'; ctx.font = '800 6px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   ctx.fillText(style.letters, x + 12, feet - 5.6)
   if (!moving) bubble(p, x, top, t + seed)
-  if (tag) pill(fit(tag, 70, '600 9.5px ui-monospace, monospace'), x, top - 14 - row * 13)
+  if (tag) pill(fit(tag, 70, '600 9.5px ui-monospace, monospace'), x, top - (p === 'handRaised' ? 22 : 12) - row * 13)
   hits.push({ x: x - 16, y: top, w: 32, h: feet - top + 4, agent, pose: moving ? 'walking' : p })
 }
 
