@@ -31,34 +31,63 @@ export function lived(workspaces) {
   return workspaces.filter((w) => (w.status?.terminalCount ?? 0) > 0 || ['working', 'permission', 'done'].includes(w.status?.state))
 }
 
+/** Where an agent stands: the factory while it works, the square when it needs you, home when it is done. */
+export const PLACES = ['working', 'needs', 'done']
+export function place(state) {
+  return state === 'working' ? 'working' : state === 'done' ? 'done' : 'needs'
+}
+
+/** A worktree's short name: its branch, or its own name when the branch says nothing. */
+export function tagOf(w) {
+  return !w.branch || ['main', 'master'].includes(w.branch) ? w.name : w.branch
+}
+
 /**
- * The town: one district per project, a house per workspace, its agents in front. `agentsById` maps a
- * workspace id to what `agents.list` answered for it. Districts and houses keep Orca's order.
+ * Every agent in town, in Orca's order. `agentsById` maps a workspace id to what `agents.list` answered for
+ * it. The id (workspace and terminal, else session) is what lets a figure walk from one place to the next;
+ * an agent with neither has none and just appears.
  */
 export function toTown(workspaces, agentsById) {
-  const districts = new Map()
+  const agents = []
   for (const w of lived(workspaces)) {
-    const name = w.project ?? w.name
-    if (!districts.has(name)) districts.set(name, [])
-    districts.get(name).push({
-      id: w.id,
-      name: w.name,
-      branch: w.branch ?? w.name,
-      agents: (agentsById[w.id] ?? []).map((a) => ({
+    for (const a of agentsById[w.id] ?? []) {
+      const key = a.terminalId ?? a.sessionId
+      agents.push({
+        id: key ? `${w.id}:${key}` : null,
         kind: a.agent ?? null,
         state: a.state,
         since: a.stateStartedAt,
         title: a.title ?? null,
         task: a.task?.title ?? null,
-      })),
-    })
+        project: w.project ?? w.name,
+        tag: tagOf(w),
+      })
+    }
   }
-  return { districts: [...districts].map(([name, houses]) => ({ name, houses })) }
+  return { agents }
 }
 
-/** How many of each kind, for the legend: the kinds in town first, in the order they appear. */
+/** The three places, each with a lot per project (in the order they first appear) and its agents. */
+export function places(town) {
+  return PLACES.map((name) => {
+    const lots = new Map()
+    for (const a of town.agents) {
+      if (place(a.state) !== name) continue
+      if (!lots.has(a.project)) lots.set(a.project, [])
+      lots.get(a.project).push(a)
+    }
+    const all = [...lots].map(([project, agents]) => ({ project, agents }))
+    return { name, count: all.reduce((n, lot) => n + lot.agents.length, 0), lots: all }
+  })
+}
+
+/** One step of a walk toward `to`: brisk while far, `speed` px a second near the end, so even a long walk takes ~3 s. */
+export function walk(from, to, dt, speed = 220) {
+  const dx = to.x - from.x, dy = to.y - from.y, d = Math.hypot(dx, dy), step = Math.max(speed, d * 1.2) * dt
+  return d <= step ? { x: to.x, y: to.y, moving: false } : { x: from.x + (dx / d) * step, y: from.y + (dy / d) * step, moving: true }
+}
+
+/** The kinds in town, in the order they appear, for the legend. */
 export function kindsIn(town) {
-  const seen = []
-  for (const d of town.districts) for (const h of d.houses) for (const a of h.agents) if (!seen.includes(a.kind)) seen.push(a.kind)
-  return seen
+  return [...new Set(town.agents.map((a) => a.kind))]
 }

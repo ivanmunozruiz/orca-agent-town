@@ -12,7 +12,7 @@
   },
   "license": "MIT",
   "engines": {
-    "orca": ">=1.4.291"
+    "orca": ">=1.4.260"
   },
   "pluginApi": 1,
   "main": "main.mjs",
@@ -41,8 +41,7 @@
         "id": "town",
         "title": "Agent Town",
         "icon": "bot",
-        "entry": "panel/index.html",
-        "whenHidden": "keep"
+        "entry": "panel/index.html"
       }
     ]
   }
