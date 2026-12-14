@@ -8,15 +8,15 @@
       body { margin: 0; font: 12px system-ui, sans-serif; color: var(--orca-foreground); background: var(--orca-background);
              --line: color-mix(in srgb, currentColor 14%, transparent); --soft: color-mix(in srgb, currentColor 6%, transparent) }
       header, .bar { display: flex; align-items: center; gap: 7px }
-      header, footer { position: sticky; z-index: 2; background: var(--orca-background); padding: 9px 10px }
-      header { top: 0; border-bottom: 1px solid var(--line) }
+      header, footer { background: var(--orca-background); padding: 9px 10px }
+      #toolbar { position: sticky; top: 0; z-index: 2; background: var(--orca-background) }
       strong, #agent, input { flex: 1; min-width: 0 }
-      button, select { font: inherit; color: inherit; background: var(--soft); border: 1px solid var(--line); cursor: pointer;
+      button, select, #search { font: inherit; color: inherit; background: var(--soft); border: 1px solid var(--line); cursor: pointer;
                       padding: 5px 7px; border-radius: 8px; max-width: 100%; min-height: 28px }
       button:hover, select:hover { border-color: currentColor }
       button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #279fbc; outline-offset: 1px }
       #motion { width: 30px; font-size: 11px }
-      #groups { display: flex; padding: 0 7px 8px; gap: 5px; background: var(--orca-background) }
+      #groups { display: flex; flex-wrap: wrap; padding: 0 7px 8px; gap: 5px; background: var(--orca-background) }
       #groups button { flex: auto; font-size: 11px; font-weight: 650; padding: 3px 4px; white-space: nowrap }
       #groups button::before { content: ''; display: inline-block; vertical-align: 1px; border-radius: 50%; width: 7px; height: 7px; background: #4bc49b; margin-right: 4px }
       #groups #working::before { background: #57a9ed }
@@ -28,7 +28,7 @@
       #live { background: #86e5ce; color: #0e3c36; font-weight: 650 }
       canvas { display: block; width: 100% }
       #empty { padding: 16px; opacity: .8; line-height: 1.5 }
-      footer { bottom: 0; border-top: 1px solid var(--line) }
+      footer { border-top: 1px solid var(--line) }
       #detail { margin-top: 9px; padding: 9px 10px; background: var(--soft); border-radius: 10px; line-height: 1.4 }
       #detail strong, #task { overflow-wrap: anywhere }
       #task { max-height: 4.2em; overflow: auto; margin: 5px 0 }
@@ -36,19 +36,32 @@
       #at { opacity: .75 }
       #history { margin-top: 6px }
       #replay { margin-left: auto }
-      #groups { flex-wrap: wrap }
       #legend { display: flex; flex-wrap: wrap; gap: 6px 12px; padding: 8px 0 0; font-size: 11px }
       #legend span { display: inline-flex; align-items: center; gap: 4px; white-space: nowrap }
-      #legend i { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #fff;
+      #legend i, #roster i { flex: none; display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; border: 1.5px solid #fff;
                   color: #fff; font: 800 7px system-ui, sans-serif; font-style: normal }
       #tip { position: fixed; z-index: 3; pointer-events: none; max-width: min(230px, 95vw); max-height: 40vh; overflow: hidden;
              overflow-wrap: anywhere; padding: 8px 10px; border-radius: 8px; line-height: 1.4;
              background: color-mix(in srgb, var(--orca-background) 92%, var(--orca-foreground)); box-shadow: 0 4px 16px rgb(0 0 0 / .3) }
-      .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0) }
-      @media (max-height: 490px) { footer { position: static } }
+      #search { cursor: text; width: 100%; margin-top: 10px }
+      #search::placeholder { color: inherit; opacity: .65 }
+      #roster { margin: 6px 0 0; padding: 0; list-style: none }
+      #roster button { width: 100%; background: none; text-align: left; border-color: transparent; padding: 7px 4px }
+      #roster button:hover, #roster button:focus-visible { background: var(--soft) }
+      #roster strong { font-weight: 550; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+      #roster strong span { display: block; font-size: 11px; font-weight: 400; opacity: .7; overflow: hidden; text-overflow: ellipsis }
+      #roster small { opacity: .8 }
+      #roster .needs { color: #803600; background: #ffe2ae; padding: 1px 5px; border-radius: 6px; opacity: 1 }
+      #notice { padding: 8px; background: #ffe2ae; color: #672e00; line-height: 1.5 }
+      #retry { margin-left: 6px }
+      #none { padding: 12px 0; text-align: center; opacity: .8 }
+      #state, #at, #roster small { flex: none }
+      #detail .bar { flex-wrap: wrap }
+      @media (max-width: 290px) { #at { flex: 1 } #history { gap: 4px } #history button { padding-inline: 5px } }
     </style>
   </head>
   <body>
+    <div id="toolbar">
     <header>
       <strong id="title">Agent Town</strong>
       <select id="crew"></select>
@@ -57,16 +70,17 @@
     <div id="groups">
       <button id="working"></button><button id="needs"></button><button id="done"></button>
     </div>
+    <div id="notice" role="status" hidden><span id="warning"></span><button id="retry"></button></div>
+    </div>
     <canvas id="town" role="img"></canvas>
     <div id="empty" role="status" hidden></div>
-    <ul id="spoken" class="sr"></ul>
     <footer>
-      <div class="bar" id="controls">
+      <div class="bar" id="controls" hidden>
         <select id="agent"></select>
-        <button id="back" hidden></button>
+        <button id="back"></button>
       </div>
       <section id="detail" hidden>
-        <div class="bar"><strong id="project"></strong><span id="state"></span></div>
+        <div class="bar"><strong id="project"></strong><span id="state" aria-live="polite"></span></div>
         <div id="task"></div>
         <div class="bar"><span id="at"></span><button id="replay" hidden></button></div>
         <div class="bar" id="history" hidden>
@@ -75,6 +89,11 @@
         </div>
       </section>
       <div id="legend"></div>
+      <section id="directory" hidden>
+        <input id="search" type="search" autocomplete="off" spellcheck="false" />
+        <ul id="roster"></ul>
+        <div id="none" role="status" hidden></div>
+      </section>
     </footer>
     <div id="tip" hidden></div>
     <script type="module" src="town.js"></script>

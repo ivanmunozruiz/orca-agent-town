@@ -15,16 +15,17 @@ export default function activate(orca) {
 
   orca.panels.handle('town.state', async () => {
     const { workspaces } = await orca.host.call('workspace.list', { includeStatus: true })
-    const houses = lived(workspaces).slice(0, MAX_HOUSES)
-    const agentsById = {}
+    const active = lived(workspaces), houses = active.slice(0, MAX_HOUSES)
+    const agentsById = Object.create(null)
+    let missing = active.length - houses.length
     await Promise.all(houses.map(async (w) => {
       try {
         agentsById[w.id] = (await orca.host.call('agents.list', { workspaceId: w.id })).agents
       } catch (error) {
         orca.log(`agents.list ${w.id}: ${error.code ?? error.message}`)
-        agentsById[w.id] = []
+        missing++
       }
     }))
-    return toTown(houses, agentsById)
+    return { ...toTown(houses, agentsById), missing }
   })
 }

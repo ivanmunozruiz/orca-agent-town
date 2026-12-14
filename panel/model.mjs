@@ -248,3 +248,15 @@ export function gesture(pose, time, still) {
     default: return { rise: 0.6 * wave(time * 1.8), tilt: 0.045 * wave(time * 1.6) }
   }
 }
+
+/** The directory is a shortcut to the map. A search never removes anyone from the map or its counts. */
+export function directory(agents, query) {
+  const clean = s => s.normalize('NFD').replace(/\p{M}/gu, '').toLowerCase()
+  const words = clean(query).trim().split(/\s+/)
+  const groups = { needs: [], working: [], done: [] }
+  for (const a of agents) {
+    const text = clean([kindStyle(a.kind).name, a.project, a.tag, a.task, a.title].join(' '))
+    if (words.every(w => text.includes(w))) groups[place(a.state)].push(a)
+  }
+  return [...groups.needs, ...groups.working, ...groups.done]
+}

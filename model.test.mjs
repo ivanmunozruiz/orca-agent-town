@@ -1,6 +1,7 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHEER_MS, along, block, gateAt, gesture, kindStyle, observe, kindsIn, lived, places, plan, pose, road, route, toTown, walking } from './panel/model.mjs'
+import activate from './main.mjs'
+import { CHEER_MS, directory, along, block, gateAt, gesture, kindStyle, observe, kindsIn, lived, places, plan, pose, road, route, toTown, walking } from './panel/model.mjs'
 
 const ws = (id, project, terminals, state = 'active', branch = `b-${id}`) => ({ id, name: id, project, branch, status: { state, terminalCount: terminals } })
 
@@ -102,4 +103,36 @@ test('feet land after the jump and all gestures stop with reduced motion', () =>
     assert.deepEqual(gesture(p, 0.3, true), { rise: 0, tilt: 0 })
     assert.notEqual(gesture(p, 0.3, false).rise, 0)
   }
+})
+
+test('directory prioritizes requests, searches accents, and keeps map order intact', () => {
+  const agents = [
+    { kind: 'claude', project: 'móvil', state: 'done', tag: 'fix/inputs' },
+    { kind: 'codex', project: 'api', state: 'working', task: 'Buscar números' },
+    { kind: 'cursor', project: 'móvil', state: 'waiting', tag: 'fix/panel' },
+  ]
+  assert.deepEqual(directory(agents, ''), [agents[2], agents[1], agents[0]])
+  assert.deepEqual(directory(agents, ' MOVIL  panel'), [agents[2]])
+  assert.deepEqual(directory(agents, 'nUmeros codex'), [agents[1]])
+  assert.equal(directory(agents, 'absent').length, 0)
+})
+
+test('worker reports partial results for omitted or unavailable workspaces, using read calls only', async () => {
+  const workspaces = Array.from({ length: 61 }, (_, i) => ws(String(i), 'app', 1))
+  let request
+  const calls = []
+  activate({
+    events: { on() {} }, panels: { handle(name, handler) { assert.equal(name, 'town.state'); request = handler } },
+    log() {},
+    host: { async call(method, params) {
+      calls.push(method)
+      if (method === 'workspace.list') return { workspaces }
+      if (params.workspaceId === '1') throw new Error('unavailable')
+      return { agents: [{ terminalId: 't', agent: 'codex', state: 'working' }] }
+    } },
+  })
+  const { agents, missing } = await request()
+  assert.equal(agents.length, 59)
+  assert.equal(missing, 2)
+  assert.deepEqual(calls, ['workspace.list', ...Array(60).fill('agents.list')])
 })

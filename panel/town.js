@@ -1,26 +1,34 @@
-import { BAND, KINDS, PLACES, kindStyle, kindsIn, gesture, observe, place, plan, pose, route, walking } from './model.mjs'
+import { BAND, KINDS, PLACES, kindStyle, kindsIn, directory, gesture, observe, place, plan, pose, route, walking } from './model.mjs'
 
 const es = (orca.locale ?? navigator.language ?? 'en').toLowerCase().startsWith('es')
 const T = es
   ? { title: 'Pueblo de agentes', empty: 'No hay agentes en marcha. Arranca uno en un worktree y aparecerá aquí.',
       places: { working: 'Trabajando', needs: 'Te necesitan', done: 'Terminados' },
       working: 'Trabajando', needs: 'Te necesita', done: 'Terminado', napping: 'Terminado, descansando', walking: 'De camino',
-      error: 'No pude leer los agentes de Orca:', needsYou: 'Te necesita',
+      needsYou: 'Te necesita',
       follow: 'Seguir a un agente…', back: 'Ver todo', crew: 'Personajes',
+      search: 'Buscar agente, proyecto, rama o tarea…', none: 'No hay coincidencias.', retry: 'Reintentar',
+      partial: 'Faltan espacios de trabajo en el mapa', stale: 'No se pudo actualizar. Los datos pueden estar desfasados.',
       motion: 'Movimiento', replay: 'Ver recorrido', live: 'En directo', play: 'Reproducir', pause: 'Pausar',
       step: 'Cambio de estado', start: 'Desde', history: 'Recorrido',
       crews: { people: 'Personas', robots: 'Robots', blobs: 'Gominolas', penguins: 'Pingüinos', astronauts: 'Astronautas' } }
   : { title: 'Agent Town', empty: 'No agents running. Start one in a worktree and it shows up here.',
       places: { working: 'Working', needs: 'Need you', done: 'Done' },
       working: 'Working', needs: 'Needs you', done: 'Done', napping: 'Done, napping', walking: 'On the way',
-      error: 'Could not read the agents from Orca:', needsYou: 'Needs you',
+      needsYou: 'Needs you',
       follow: 'Follow an agent…', back: 'View all', crew: 'Crew',
+      search: 'Find an agent, project, branch or task…', none: 'No matches.', retry: 'Retry',
+      partial: 'Workspaces missing from the map', stale: 'Could not refresh. Data may be out of date.',
       motion: 'Motion', replay: 'Replay', live: 'Back to live', play: 'Play', pause: 'Pause',
       step: 'Status change', start: 'Since', history: 'Replay',
       crews: { people: 'People', robots: 'Robots', blobs: 'Gumdrops', penguins: 'Penguins', astronauts: 'Astronauts' } }
 
 const el = id => document.getElementById(id)
 document.documentElement.lang = es ? 'es' : 'en'
+el('search').placeholder = T.search
+el('search').setAttribute('aria-label', T.search)
+el('none').textContent = T.none
+el('retry').textContent = T.retry
 el('crew').setAttribute('aria-label', T.crew)
 el('agent').setAttribute('aria-label', T.follow)
 el('seek').setAttribute('aria-label', T.step)
@@ -406,7 +414,7 @@ function position(s, ms) {
 let last = 0
 function frame(ms) {
   requestAnimationFrame(frame)
-  if (document.hidden || (!dirty && (still || ms - last < 50))) return   // about 15 frames a second: a sidebar, not a game
+  if (document.hidden || (!dirty && (still || ms - last < 50))) return   // Cap animation at 20 fps and redraw a still town only on changes.
   last = ms; dirty = false
   const width = document.body.clientWidth, height = frameTown(width), dpr = devicePixelRatio || 1
   if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
@@ -478,6 +486,48 @@ const mixed = (agent) => new Set(town.agents.filter((a) => a.project === agent.p
 function describe(p) {
   return p === 'walking' ? T.walking : p === 'typing' ? T.working : p === 'handRaised' ? T.needs : p === 'celebrating' ? T.done : T.napping
 }
+function roster() {
+  const matches = directory(town.agents, el('search').value)
+  const groups = new Map()
+  for (const a of town.agents) {
+    const key = `${a.project} · ${a.tag}`
+    if (!groups.has(key)) groups.set(key, [])
+    groups.get(key).push(a)
+  }
+  const active = document.activeElement?.dataset.agent
+  el('none').hidden = matches.length > 0
+  el('roster').replaceChildren(...matches.map(a => {
+    const style = kindStyle(a.kind), row = document.createElement('li'), button = document.createElement('button')
+    const pin = document.createElement('i'), label = document.createElement('strong'), state = document.createElement('small')
+    pin.textContent = style.letters; pin.style.background = style.color
+    label.textContent = `${a.project} · ${a.tag}`
+    state.className = place(a.state); state.textContent = T[state.className]
+    button.title = [style.name, label.textContent, state.textContent, a.task ?? a.title].filter(Boolean).join(' · ')
+    const peers = groups.get(label.textContent)
+    if (peers.length > 1) {
+      const hint = document.createElement('span')
+      const number = `#${peers.indexOf(a) + 1}`
+      hint.textContent = `${number} · ${a.task || a.title || style.name}`
+      label.append(hint)
+      button.title = `${number} · ${button.title}`
+    }
+    button.setAttribute('aria-label', button.title)
+    button.className = 'bar'
+    if (a.id) button.dataset.agent = a.id
+    button.onclick = () => { follow(a); el('back').focus() }
+    button.append(pin, label, state); row.append(button)
+    return row
+  }))
+  if (active) Array.from(el('roster').children).find(li => li.firstChild.dataset.agent === active)?.firstChild.focus({ preventScroll: true })
+}
+el('search').oninput = roster
+el('search').onkeydown = e => {
+  if (e.key === 'Enter' && !e.isComposing) {
+    e.preventDefault() // Don't also activate the Back button that receives focus.
+    el('roster').querySelector('button')?.click()
+  }
+}
+
 function chrome() {
   const legend = document.getElementById('legend'), kinds = kindsIn(town)
   legend.replaceChildren(...(kinds.length ? kinds : Object.keys(KINDS).slice(0, 3)).map((kind) => {
@@ -485,18 +535,17 @@ function chrome() {
     i.style.background = s.color; i.textContent = s.letters; span.append(i, s.name); return span
   }), Object.assign(document.createElement('span'), { textContent: `❗ ${T.needsYou}` }))
   el('legend').hidden = !!focus
-  const empty = document.getElementById('empty')
-  if (!empty.dataset.error) { empty.hidden = town.agents.length > 0; empty.textContent = T.empty }
-  const now = Date.now()
-  document.getElementById('spoken').replaceChildren(...town.agents.map((a) => {
-    const li = document.createElement('li'); li.textContent = `${kindStyle(a.kind).name}, ${a.project} · ${a.tag}: ${describe(pose(a, now))}${a.task ? ` · ${a.task}` : ''}`; return li
-  }))
-  const picker = el('agent')
-  picker.replaceChildren(new Option(T.follow, ''), ...town.agents.map((a, i) =>
-    new Option(`${place(a.state) === 'needs' ? '! ' : ''}${kindStyle(a.kind).name} · ${a.project} / ${a.tag} · ${a.task ?? a.title ?? T.places[place(a.state)]}`, String(i))))
-  picker.value = focus ? String(town.agents.indexOf(focus)) : ''
-  el('controls').hidden = !town.agents.length
-  el('back').hidden = !focus
+  el('empty').hidden = town.agents.length > 0 || !!town.missing
+  el('empty').textContent = T.empty
+  el('controls').hidden = !focus
+  el('directory').hidden = !!focus || !town.agents.length
+  if (!focus) roster()
+  else {
+    const picker = el('agent')
+    picker.replaceChildren(...town.agents.map((a, i) =>
+      new Option(`${place(a.state) === 'needs' ? '! ' : ''}${kindStyle(a.kind).name} · ${a.project} / ${a.tag} · ${a.task ?? a.title ?? T.places[place(a.state)]}`, String(i))))
+    picker.value = String(town.agents.indexOf(focus))
+  }
   for (const key of PLACES) {
     const n = town.agents.filter(a => place(a.state) === key).length
     el(key).textContent = `${T.places[key]} ${n}`
@@ -508,7 +557,9 @@ function chrome() {
   if (focus) {
     const step = replay?.steps[replay.index]
     const at = step?.at ?? focus.since
-    const time = at == null ? '' : new Date(at).toLocaleTimeString(es ? 'es' : 'en')
+    const date = new Date(at)
+    const time = at == null ? '' : date.toDateString() === new Date().toDateString()
+      ? date.toLocaleTimeString(es ? 'es' : 'en') : date.toLocaleString(es ? 'es' : 'en', { dateStyle: 'short', timeStyle: 'short' })
     el('project').textContent = `${focus.project} · ${focus.tag}`
     el('state').textContent = T[place((step ?? focus).state)]
     el('task').textContent = replay ? '' : focus.task ?? focus.title ?? ''
@@ -624,10 +675,11 @@ let refreshing = false, pending = false
 async function refresh() {
   if (refreshing) { pending = true; return }
   refreshing = true
-  const empty = el('empty')
+  el('retry').disabled = true
   try {
     town = await orca.plugin.request('town.state', undefined, { timeoutMs: 20_000 })
-    delete empty.dataset.error
+    el('notice').hidden = !town.missing
+    el('warning').textContent = town.missing ? `${T.partial} (${town.missing})` : ''
     trails = observe(trails, town.agents, Date.now())
     colours = new Map([...new Set(town.agents.filter(a => a.state === 'done').map(a => a.project))].map((p, i) => [p, HUES[i % HUES.length]]))
     if (focus) {
@@ -637,15 +689,26 @@ async function refresh() {
     if (replay) chrome()
     else show(true)
   } catch (error) {
-    empty.dataset.error = '1'; empty.hidden = false; empty.textContent = `${T.error} ${error.code ?? error.message}`
+    el('notice').hidden = false
+    el('warning').textContent = T.stale
+    console.warn('town.state', error.code ?? error.message)
   } finally {
+    el('retry').disabled = false
     refreshing = false
     if (pending) { pending = false; void refresh() }
   }
 }
+el('retry').onclick = refresh
 new ResizeObserver(() => { dirty = true }).observe(document.body)
-document.addEventListener('visibilitychange', () => { dirty = true })
-orca.plugin.on('town.changed', refresh)
-setInterval(refresh, 30_000)
+matchMedia('(prefers-color-scheme: dark)').onchange = () => { dirty = true }
+function refreshVisible() {
+  if (!document.hidden) void refresh()
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) pause()
+  else { dirty = true; refreshVisible() }
+})
+orca.plugin.on('town.changed', refreshVisible)
+setInterval(refreshVisible, 30_000)
 void refresh()
 requestAnimationFrame(frame)
