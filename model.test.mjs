@@ -1,6 +1,6 @@
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
-import { CHEER_MS, along, block, gateAt, kindStyle, kindsIn, lived, places, plan, pose, road, route, toTown, walking } from './panel/model.mjs'
+import { CHEER_MS, along, block, gateAt, gesture, kindStyle, observe, kindsIn, lived, places, plan, pose, road, route, toTown, walking } from './panel/model.mjs'
 
 const ws = (id, project, terminals, state = 'active', branch = `b-${id}`) => ({ id, name: id, project, branch, status: { state, terminalCount: terminals } })
 
@@ -68,4 +68,38 @@ test('known kinds have their colour and letters; others are grey with their own'
   assert.deepEqual(kindStyle('aider'), { color: '#9aa0a6', letters: 'AI', name: 'aider' })
   assert.equal(kindStyle(null).letters, '?')
   assert.deepEqual(kindsIn({ agents: [{ kind: 'codex' }, { kind: 'claude' }, { kind: 'codex' }] }), ['codex', 'claude'])
+})
+
+test('following brings an overflow agent into view without changing counts or the source list', () => {
+  for (const state of ['working', 'waiting', 'done']) {
+    const agents = Array.from({ length: 60 }, (_, i) => ({ id: String(i), state, project: String(i) }))
+    const focus = agents.at(-1), before = plan({ agents }), after = plan({ agents }, focus)
+    const shown = s => s.blocks.some(b => b.spots.some(p => p.agent === focus))
+    assert.equal(shown(before), false)
+    assert.equal(shown(after), true)
+    assert.deepEqual(after.counts, before.counts)
+    assert.equal(agents.at(-1), focus)
+  }
+})
+
+test('replay keeps only the last 60 observed states per present, identifiable agent', () => {
+  const a = { id: 'a', state: 'working', task: 'private' }
+  const first = observe(new Map(), [a, { ...a, id: null }], 100)
+  assert.deepEqual([...first], [['a', [{ state: 'working', since: undefined, at: 100 }]]])
+  let trails = observe(first, [{ ...a, task: 'other' }], 110)
+  assert.equal(trails.get('a'), first.get('a'))
+  for (let i = 1; i <= 63; i++) trails = observe(trails, [{ ...a, since: i, state: i % 2 ? 'waiting' : 'working' }], i + 1)
+  assert.equal(trails.get('a').length, 60)
+  assert.equal(trails.get('a')[0].at, 4)
+  assert.equal(first.get('a').length, 1)
+  assert.equal(observe(trails, [], 200).size, 0)
+})
+
+test('feet land after the jump and all gestures stop with reduced motion', () => {
+  assert.equal(gesture('celebrating', 0.31).rise, 11)
+  assert.equal(gesture('celebrating', 0.62).rise, 0)
+  for (const p of ['walking', 'typing', 'handRaised', 'celebrating', 'resting']) {
+    assert.deepEqual(gesture(p, 0.3, true), { rise: 0, tilt: 0 })
+    assert.notEqual(gesture(p, 0.3, false).rise, 0)
+  }
 })

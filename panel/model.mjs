@@ -11,7 +11,7 @@ export const KINDS = {
 }
 
 export function kindStyle(kind) {
-  if (kind && KINDS[kind]) return KINDS[kind]
+  if (Object.hasOwn(KINDS, kind)) return KINDS[kind]
   const letters = (kind ?? '?').replace(/[^a-z0-9]/gi, '').slice(0, 2).toUpperCase() || '?'
   return { color: '#9aa0a6', letters, name: kind ?? 'Agent' }
 }
@@ -153,8 +153,10 @@ function homes(lots) {
 }
 
 /** The whole plan: its blocks with who stands where, and the road through them. */
-export function plan(town) {
-  const [working, needs, done] = places(town)
+export function plan(town, focus = null) {
+  // A selected agent may be in the overflow, even in a project beyond the last visible district.
+  const agents = focus ? [focus, ...town.agents.filter(a => a !== focus)] : town.agents
+  const [working, needs, done] = places({ agents })
   const all = (p) => p.lots.flatMap((lot) => lot.agents)
   const kinds = [{ kind: 'factory', place: 'working', agents: all(working) }, { kind: 'plaza', place: 'needs', agents: all(needs) }]
   const districts = homes(done.lots)
@@ -216,4 +218,33 @@ export function walking(path, elapsed) {
 /** The kinds in town, in the order they appear, for the legend. */
 export function kindsIn(town) {
   return [...new Set(town.agents.map((a) => a.kind))]
+}
+
+/** Only transitions observed in this panel. Drop departed sessions and never retain task text. */
+export function observe(previous, agents, now) {
+  const trails = new Map()
+  for (const { id, state, since } of agents) {
+    if (!id) continue
+    const steps = previous.get(id) ?? []
+    const last = steps.at(-1)
+    trails.set(id, last?.state === state && last.since === since ? steps
+      : [...steps.slice(-59), { state, since, at: since ?? now }])
+  }
+  return trails
+}
+
+/** Motion in design points, independent of sidebar width and screen density. */
+export function gesture(pose, time, still) {
+  if (still) return { rise: 0, tilt: 0 }
+  const wave = Math.sin
+  switch (pose) {
+    case 'walking': return { rise: 4 * Math.abs(wave(time * 9)), tilt: 0.06 + 0.12 * wave(time * 9) }
+    case 'typing': return { rise: 0.6 * wave(time * 13), tilt: 0.04 + 0.07 * wave(time * 3) }
+    case 'handRaised': return { rise: 2 * Math.max(0, wave(time * 3)), tilt: 0.14 * wave(time * 7) * Math.max(0, wave(time * 2)) }
+    case 'celebrating': {
+      const f = Math.min(1, (time % 2.4) / 0.62)
+      return { rise: 44 * f * (1 - f), tilt: -0.15 * Math.sin(Math.PI * f) }
+    }
+    default: return { rise: 0.6 * wave(time * 1.8), tilt: 0.045 * wave(time * 1.6) }
+  }
 }
