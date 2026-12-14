@@ -1,38 +1,65 @@
-import { BAND, KINDS, kindStyle, kindsIn, plan, pose, route, walking } from './model.mjs'
+import { BAND, KINDS, PLACES, kindStyle, kindsIn, gesture, observe, place, plan, pose, route, walking } from './model.mjs'
 
 const es = (orca.locale ?? navigator.language ?? 'en').toLowerCase().startsWith('es')
 const T = es
   ? { title: 'Pueblo de agentes', empty: 'No hay agentes en marcha. Arranca uno en un worktree y aparecerá aquí.',
       places: { working: 'Trabajando', needs: 'Te necesitan', done: 'Terminados' },
       working: 'Trabajando', needs: 'Te necesita', done: 'Terminado', napping: 'Terminado, descansando', walking: 'De camino',
-      error: 'No pude leer los agentes de Orca:', needsYou: 'levanta la mano: te necesita',
+      error: 'No pude leer los agentes de Orca:', needsYou: 'Te necesita',
+      follow: 'Seguir a un agente…', back: 'Ver todo', crew: 'Personajes',
+      motion: 'Movimiento', replay: 'Ver recorrido', live: 'En directo', play: 'Reproducir', pause: 'Pausar',
+      step: 'Cambio de estado', start: 'Desde', history: 'Recorrido',
       crews: { people: 'Personas', robots: 'Robots', blobs: 'Gominolas', penguins: 'Pingüinos', astronauts: 'Astronautas' } }
   : { title: 'Agent Town', empty: 'No agents running. Start one in a worktree and it shows up here.',
       places: { working: 'Working', needs: 'Need you', done: 'Done' },
       working: 'Working', needs: 'Needs you', done: 'Done', napping: 'Done, napping', walking: 'On the way',
-      error: 'Could not read the agents from Orca:', needsYou: 'hand up: needs you',
+      error: 'Could not read the agents from Orca:', needsYou: 'Needs you',
+      follow: 'Follow an agent…', back: 'View all', crew: 'Crew',
+      motion: 'Motion', replay: 'Replay', live: 'Back to live', play: 'Play', pause: 'Pause',
+      step: 'Status change', start: 'Since', history: 'Replay',
       crews: { people: 'People', robots: 'Robots', blobs: 'Gumdrops', penguins: 'Penguins', astronauts: 'Astronauts' } }
 
-const POSES = ['idle', 'typing', 'handRaised', 'celebrating', 'resting']
+const el = id => document.getElementById(id)
+document.documentElement.lang = es ? 'es' : 'en'
+el('crew').setAttribute('aria-label', T.crew)
+el('agent').setAttribute('aria-label', T.follow)
+el('seek').setAttribute('aria-label', T.step)
+el('back').textContent = T.back
+el('live').textContent = T.live
+el('replay').textContent = T.replay
 const canvas = document.getElementById('town'), ctx = canvas.getContext('2d')
 const select = document.getElementById('crew'), tip = document.getElementById('tip')
 document.getElementById('title').textContent = T.title
 
 let crew = localStorage.getItem('crew')
-if (!(crew in T.crews)) crew = 'people'   // only a crew we ship: it names the pictures' files
+if (!Object.hasOwn(T.crews, crew)) crew = 'people'   // only a crew we ship: it names the pictures' files
 let town = { agents: [] }, scene = plan(town)
 let colours = new Map()   // a project's colour: its houses' roofs and its sign
 const walks = new Map()   // id → { path, start }: on the road from its old place to its new one
 let hits = []
-const still = matchMedia('(prefers-reduced-motion: reduce)').matches
+const reduced = matchMedia('(prefers-reduced-motion: reduce)')
+let still = reduced.matches, focus = null, trails = new Map(), replay = null, playTimer = null
+let dirty = true
+function motion() {
+  const button = el('motion')
+  button.title = T.motion
+  button.setAttribute('aria-label', T.motion)
+  button.setAttribute('aria-pressed', String(!still))
+  button.textContent = still ? '▶' : 'Ⅱ'
+  if (still) walks.clear()
+  dirty = true
+}
+el('motion').onclick = () => { still = !still; motion() }
+reduced.onchange = () => { still = reduced.matches; motion() }
+motion()
 
 for (const [id, name] of Object.entries(T.crews)) select.add(new Option(name, id, false, id === crew))
-select.onchange = () => { crew = select.value; localStorage.setItem('crew', crew) }
+select.onchange = () => { crew = select.value; dirty = true; localStorage.setItem('crew', crew) }
 
 // The crews' pictures, and each one painted in an agent's colour once: its accent mask, colour-blended.
 const pictures = new Map(), painted = new Map()
 function picture(name) {
-  if (!pictures.has(name)) { const img = new Image(); img.src = `crews/${name}.png`; pictures.set(name, img) }
+  if (!pictures.has(name)) { const img = new Image(); img.onload = () => { dirty = true }; img.src = `crews/${name}.png`; pictures.set(name, img) }
   const img = pictures.get(name)
   return img.complete && img.naturalWidth ? img : null
 }
@@ -52,12 +79,12 @@ function sprite(p, color) {
 // --- colours, like the AgentPilot town's ---
 function palette(dark) {
   return dark
-    ? { pavement: '#303030', road: '#161616', lane: '#5c5c5c', lot: '#282828', curb: '#404040', grass: '#29402e', water: '#2b5280',
-        lit: '#ffcc6b', unlit: '#242424', smoke: '#cccccc', ink: '#e6e6e6', label: 'rgb(15 15 15 / .85)', edge: '#5c5c5c', wall: '#cccccc', side: '#a8a8a8', stone: '#8c847a' }
-    : { pavement: '#d6d6d6', road: '#858585', lane: '#f5f5f5', lot: '#f6f6f6', curb: '#c2c2c2', grass: '#a8d19e', water: '#80b3e0',
-        lit: '#fce08f', unlit: '#99b8d1', smoke: '#949494', ink: '#262626', label: 'rgb(255 255 255 / .94)', edge: '#bdbdbd', wall: '#eeeeee', side: '#cccccc', stone: '#cbbfa9' }
+    ? { sky: '#112043', sea: '#165678', lot: '#758e7c', grass: '#459e75', water: '#2c94bf',
+        lit: '#ffcf77', unlit: '#4f6472', smoke: '#dae6ff', ink: '#f5f9ff', label: '#0e1a31', edge: '#425677', wall: '#e5ddd5', side: '#a8a195', stone: '#c19e7f' }
+    : { sky: '#85dfd6', sea: '#3094bd', lot: '#f5dfa4', grass: '#9ad667', water: '#3eb7d5',
+        lit: '#fff3b7', unlit: '#95cbe4', smoke: '#fff', ink: '#163044', label: '#fffdf5', edge: '#c6e4da', wall: '#fff5e3', side: '#dfcfbd', stone: '#ffda99' }
 }
-const BRICK = '#994d42', WOOD = '#7a6147', LEAF = '#458052'
+const BRICK = '#fa865a', WOOD = '#e5a060', LEAF = '#2caa69'
 const HUES = ['#5c9eeb', '#e68c4d', '#80bf73', '#bf80d9', '#ebbf4d', '#66bfbf']
 function shade(hex, by) {
   const n = parseInt(hex.slice(1), 16), f = (c) => Math.round(by < 0 ? c * (1 + by) : c + (255 - c) * by)
@@ -72,15 +99,24 @@ function isDark() {
 let u = 18, ox = 0, oy = 0, W = 0, dark = true, C = palette(true), t = 0
 const P = (gx, gy, z = 0) => [ox + (gx - gy) * u, oy + ((gx + gy) * u) / 2 - (z * u) / 18]
 function frameTown(width) {
+  W = width
+  if (focus) {
+    u = Math.min(37, width / 11)
+    const height = Math.round(Math.min(width * 0.91, Math.max(150, innerHeight * 0.47)))
+    const spot = scene.blocks.flatMap(b => b.spots).find(s => s.agent === focus || replay)
+    const p = position(spot, performance.now())
+    ox = width / 2 - (p.x - p.y) * u
+    oy = height * 0.66 - (p.x + p.y) * u / 2
+    return height
+  }
   const xs = [], ys = []
   for (const b of scene.blocks) {
     const { x0, y0, x1, y1 } = b.area
     for (const [x, y] of [[x0, y0], [x1, y0], [x0, y1], [x1, y1]]) { xs.push(x - y); ys.push((x + y) / 2) }
   }
   for (const p of scene.road) { xs.push(p.x - p.y); ys.push((p.x + p.y) / 2) }
-  const minX = Math.min(...xs) - 0.8, maxX = Math.max(...xs) + 0.8, top = Math.min(...ys) - 8.4, bottom = Math.max(...ys) + 1.6
-  W = width
-  u = Math.max(10, Math.min(26, width / (maxX - minX)))
+  const minX = Math.min(...xs) - 0.8, maxX = Math.max(...xs) + 0.8, top = Math.min(...ys) - 5.2, bottom = Math.max(...ys) + 1.6
+  u = Math.min(26, width / (maxX - minX))
   ox = width / 2 - ((minX + maxX) / 2) * u
   oy = -top * u
   return (bottom - top) * u
@@ -103,29 +139,50 @@ const front = (y, x0, x1, z0, z1) => [P(x0, y, z0), P(x1, y, z0), P(x1, y, z1), 
 const side = (x, y0, y1, z0, z1) => [P(x, y0, z0), P(x, y1, z0), P(x, y1, z1), P(x, y0, z1)]
 const px = (n) => (n * u) / 18   // AgentPilot points to pixels at this zoom
 
-// --- the ground: the road with its pavements and lane, and the blocks ---
-function ground() {
-  const line = scene.road
-  for (const [w, colour] of [[0.95, C.pavement], [0.6, C.road]]) {
-    for (let i = 1; i < line.length; i++) {
-      const a = line[i - 1], b = line[i]
-      poly(tile(Math.min(a.x, b.x) - w, Math.min(a.y, b.y) - w, Math.max(a.x, b.x) + w, Math.max(a.y, b.y) + w), colour)
-    }
+// --- islands and wooden bridges ---
+function sea(height) {
+  const g = ctx.createLinearGradient(0, 0, 0, height)
+  g.addColorStop(0, C.sky); g.addColorStop(1, C.sea)
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, height)
+  ctx.fillStyle = 'rgb(255 255 255 / .26)'
+  for (let i = 1; i < height / 2; i++) {
+    const x = W * ((i * 433) % 997) / 997 + Math.sin(t + i) * 2, y = height * (i * i % 983) / 983
+    ctx.fillRect(x, y, 3 + i % 7, 1)
+    if (i % 9 === 0) ctx.fillRect(x + 2, y - 2, 1, 5)
   }
+  if (focus) return
+  const x = W * 0.84, y = 3.1 * u + Math.sin(t * 2) * 1.6
+  oval(x, y + 5, 16, 2.5, 'rgb(0 0 0 / .2)')
+  poly([[x - 13, y], [x + 13, y], [x + 8, y + 4], [x - 9, y + 4]], WOOD)
+  poly([[x - 1, y - 25], [x - 1, y - 1], [x - 12, y - 1]], '#fff8db')
+  poly([[x + 1, y - 21], [x + 1, y - 1], [x + 12, y - 1]], BRICK)
+}
+function ground() {
+  const line = [scene.blocks[0].gate, ...scene.road.slice(3, -2), scene.blocks.at(-1).gate]
   for (let i = 1; i < line.length; i++) {
-    const a = line[i - 1], b = line[i], d = Math.hypot(b.x - a.x, b.y - a.y), ux = (b.x - a.x) / d, uy = (b.y - a.y) / d
-    for (let k = 0.9; k < d - 0.9; k += 1.1) {
-      const p = { x: a.x + ux * k, y: a.y + uy * k }, q = { x: a.x + ux * (k + 0.5), y: a.y + uy * (k + 0.5) }
-      poly(tile(Math.min(p.x, q.x) - 0.05, Math.min(p.y, q.y) - 0.05, Math.max(p.x, q.x) + 0.05, Math.max(p.y, q.y) + 0.05), C.lane)
+    const a = line[i - 1], b = line[i], w = 0.54
+    box(a.x - w, a.y - w, b.x + w, b.y + w, -6, 6, WOOD)
+    for (let k = 0; k < Math.hypot(b.x - a.x, b.y - a.y); k += 0.5) {
+      poly(a.x === b.x
+        ? tile(a.x - w, a.y + k, a.x + w, a.y + k + .05)
+        : tile(a.x + k, a.y - w, a.x + k + .05, a.y + w), '#a96d44')
     }
   }
   for (const b of scene.blocks) {
-    const { x0, y0, x1, y1 } = b.area, green = b.kind === 'district' || b.kind === 'park'
-    poly(tile(x0, y0, x1, y1), green ? C.grass : C.lot)
-    if (b.kind === 'district') poly(tile(x0 + 0.3, y0 + 0.2, x1 - 0.3, y1 - 0.25), C.lot)
-    if (b.kind === 'plaza') for (let k = 1; k < 7; k++) poly(tile(x0 + k, y0 + 0.2, x0 + k + 0.04, y1 - 0.2), C.curb)
-    if (b.kind === 'park') { poly(tile(x0 + 1.2, y0 + 1, x0 + 4.6, y0 + 2.8), C.water) }
-    ctx.strokeStyle = C.curb; ctx.lineWidth = 1.2; ctx.beginPath(); tile(x0, y0, x1, y1).forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y))); ctx.closePath(); ctx.stroke()
+    const { x0, y0, x1, y1 } = b.area
+    const { x, y } = b.gate
+    box(Math.min(x, x1) - 0.55, Math.min(y, y1) - 0.55, x + 0.55, y + 0.55, -5, 5, WOOD)
+    poly(tile(x0 - .2, y0 - .2, x1 + .2, y1 + .2, -18), 'rgb(0 0 0 / .15)')
+    poly(tile(x0 - .1, y0 - .1, x1 + .1, y1 + .1, -13), 'rgb(187 255 248 / .5)')
+    box(x0, y0, x1, y1, -13, 9, '#d58a57')
+    box(x0, y0, x1, y1, -4, 4, C.grass)
+    if (b.kind === 'park') poly(tile(x0 + 1.2, y0 + 1, x0 + 4.6, y0 + 2.8), C.water)
+    else poly(tile(x0 + .5, y0 + .5, x1 - .5, y1 - .5), C.lot)
+    for (const offset of [1.4, 5.5]) {
+      const [cx, cy] = P(x0 + offset, y1 - .27)
+      oval(cx, cy, px(7), px(4), LEAF)
+      for (const dx of [-3, 0, 3]) oval(cx + px(dx), cy - px(dx ? 3 : 6), px(1.9), px(1.9), offset < 2 ? '#fff' : '#ff827a')
+    }
   }
 }
 
@@ -146,7 +203,7 @@ function factory(b) {
   const teeth = 3, w = (f.x1 - f.x0) / teeth
   for (let i = 0; i < teeth; i++) {
     const a0 = f.x0 + i * w, a1 = a0 + w
-    poly([P(a0, f.y0, h), P(a1, f.y0, h + 12), P(a1, f.y1, h + 12), P(a0, f.y1, h)], dark ? '#5c5c5c' : '#9e9e9e')
+    poly([P(a0, f.y0, h), P(a1, f.y0, h + 12), P(a1, f.y1, h + 12), P(a0, f.y1, h)], '#ffbf57')
     poly(side(a1, f.y0, f.y1, h, h + 12), n ? C.lit : C.unlit)
     poly([P(a0, f.y1, h), P(a1, f.y1, h + 12), P(a1, f.y1, h)], shade(BRICK, -0.35))
   }
@@ -232,9 +289,9 @@ function bench(gx, gy) {
 }
 function lamp(gx, gy) {
   box(gx, gy, gx + 0.12, gy + 0.12, 0, 44, '#737373')
-  const [x, y] = P(gx + 0.06, gy + 0.06, 46), g = ctx.createRadialGradient(x, y, 0, x, y, px(12))
-  g.addColorStop(0, 'rgb(255 204 107 / .45)'); g.addColorStop(1, 'rgb(255 204 107 / 0)')
-  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, px(12), 0, Math.PI * 2); ctx.fill(); oval(x, y, px(3.5), px(3.5), C.lit)
+  const [x, y] = P(gx + 0.06, gy + 0.06, 46), g = ctx.createRadialGradient(x, y, 0, x, y, px(27))
+  g.addColorStop(0, 'rgb(255 204 107 / .9)'); g.addColorStop(1, 'rgb(255 204 107 / 0)')
+  ctx.fillStyle = g; ctx.beginPath(); ctx.arc(x, y, px(27), 0, Math.PI * 2); ctx.fill(); oval(x, y, px(3.5), px(3.5), C.lit)
 }
 
 // --- labels ---
@@ -247,52 +304,70 @@ function pill(text, x, y, { font = '600 9.5px ui-monospace, monospace', fill = C
   ctx.fillStyle = ink; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText(text, left + w / 2, y + 0.5)
   return w
 }
-/** A billboard over a place: a dot of its colour, its name and how many are there. */
-function billboard(place, [x, y]) {
-  const text = `${T.places[place].toUpperCase()}  ${scene.counts[place]}`, font = '700 10px ui-monospace, monospace'
-  ctx.font = font
-  const w = ctx.measureText(text).width + 30
-  ctx.fillStyle = C.label; ctx.strokeStyle = C.edge; ctx.lineWidth = 0.8
-  ctx.beginPath(); ctx.roundRect(x - w / 2, y - 10, w, 20, 6); ctx.fill(); ctx.stroke()
-  oval(x - w / 2 + 11, y, 4, 4, { working: '#f0a73a', needs: '#e5484d', done: '#46a758' }[place])
-  ctx.fillStyle = C.ink; ctx.textAlign = 'left'; ctx.textBaseline = 'middle'; ctx.fillText(text, x - w / 2 + 20, y + 0.5)
-}
 function fit(text, width, font) {
   ctx.font = font
   if (ctx.measureText(text).width <= width) return text
-  let s = text
+  let s = text.slice(0, Math.ceil(width / 4))
   while (s.length > 1 && ctx.measureText(s + '…').width > width) s = s.slice(0, -1)
   return s + '…'
 }
 
 // --- people ---
 function figure(p, now) {
-  const { agent } = p, style = kindStyle(agent.kind), seed = (agent.id ?? agent.tag).length % 6
+  const { agent } = p, style = kindStyle(agent.kind)
+  const tt = t + [...(agent.id ?? agent.tag)].reduce((s, c) => (s * 31 + c.charCodeAt(0)) % 101, 0) / 13
   const shown = p.walking ? 'idle' : pose(agent, now), art = sprite(shown, style.color)
   const k = ((crew === 'blobs' ? 0.17 : 0.215) * u) / 18
   const [x, feet] = P(p.x, p.y)
-  const bob = still ? 0 : p.walking ? -Math.abs(Math.sin(t * 10)) * 2 : shown === 'celebrating' ? -Math.abs(Math.sin(t * 5 + seed)) * 3 : Math.sin(t * 1.8 + seed) * 0.7
-  oval(x, feet, px(13), px(4), 'rgb(0 0 0 / .25)')
+  const { rise, tilt } = gesture(p.walking ? 'walking' : shown, tt, still)
+  const bob = -px(rise)
+  if (agent === focus || replay) {
+    oval(x, feet, px(22), px(9.5), '#fff')
+    oval(x, feet, px(20), px(8), '#49e3bc')
+  }
+  if (shown === 'handRaised') {
+    const radius = px(45 + 3 * Math.sin(t * 2)), glow = ctx.createRadialGradient(x, feet - px(19), 0, x, feet - px(19), radius)
+    glow.addColorStop(0, '#ffb52ed9'); glow.addColorStop(1, '#ffc35c00')
+    oval(x, feet - px(19), radius, radius, glow)
+  }
+  oval(x, feet, px(13 - rise * .32), px(4), 'rgb(0 0 0 / .25)')
+  if (p.walking && !still) for (let i = 0; i < 3; i++) {
+    const f = (tt * 2 + i / 3) % 1
+    oval(x + (p.left ? 1 : -1) * px(8 + f * 15), feet - px(f * (6 + i * 3)), px(3), px(3), `rgb(255 255 255 / ${.8 * (1 - f)})`)
+  }
   let top = feet - px(48)
   if (art) {
     const w = art.width * k, h = art.height * k
     ctx.save(); ctx.translate(x, feet)
-    if (p.walking && !still) ctx.rotate(Math.sin(t * 10) * 0.09)   // a waddle on the way
+    ctx.rotate(tilt)
     if (p.left) ctx.scale(-1, 1)
     ctx.drawImage(art, -w / 2, 6 * k - h + bob, w, h); ctx.restore()
     top = feet - h + bob
   }
-  const r = Math.max(5, px(6.5)), [cx, cy] = [x + px(12), feet - px(6)]
+  const r = Math.max(5, px(6.5)), [cx, cy] = [x + px(12), feet + bob - px(6)]
   oval(cx, cy, r, r, '#fff'); oval(cx, cy, r * 0.82, r * 0.82, style.color)
   ctx.fillStyle = '#fff'; ctx.font = `800 ${Math.max(5.5, r * 0.95)}px system-ui, sans-serif`; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'
   ctx.fillText(style.letters, cx, cy + 0.4)
-  if (!p.walking) bubble(shown, x, top, t + seed)
-  hits.push({ x: x - px(18), y: top, w: px(36), h: feet - top + 4, agent, pose: p.walking ? 'walking' : shown })
+  if (!p.walking) bubble(shown, x, top, tt)
+  if (shown === 'typing' && !still && (agent === focus || replay || (!focus && scene.counts.working === 1))) {
+    const f = tt % 1
+    ctx.globalAlpha = Math.sin(Math.PI * f)
+    pill(['</>', '{ }', '( )'][Math.floor(tt) % 3], x + px(22), feet - px(18 + f * 18),
+      { font: '700 9px monospace', fill: '#112a36', ink: '#83ffe3', edge: false })
+    ctx.globalAlpha = 1
+  }
+  const y = top - (shown === 'handRaised' ? 16 : 0)
+  hits.push({ x: x - px(18), y, w: px(36), h: feet - y + 4, agent, pose: p.walking ? 'walking' : shown })
   return { x, top, shown }
 }
 function bubble(p, x, top, tt) {
   if (p === 'handRaised') {
     const y = top - 7 + (still ? 0 : Math.sin(tt * 3) * 1.2)
+    if (!still) {
+      const f = tt % 1
+      ctx.lineWidth = 1.5; ctx.strokeStyle = `rgb(255 255 255 / ${1 - f})`
+      ctx.beginPath(); ctx.arc(x + px(11), y, 8 + f * 7, 0, Math.PI * 2); ctx.stroke()
+    }
     oval(x + px(11), y, 7, 7, '#e5484d')
     ctx.fillStyle = '#fff'; ctx.font = '900 10px system-ui, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('!', x + px(11), y + 0.5)
   } else if (p === 'resting') {
@@ -317,20 +392,31 @@ function labelOf(agent) {
   return worktrees.size > 1 ? agent.tag : agent.project
 }
 
+function position(s, ms) {
+  const walk = walks.get(s.agent.id)
+  if (!walk || still) return s
+  const elapsed = (ms - walk.start) / 1000
+  const p = walking(walk.path, elapsed)
+  if (!p) { walks.delete(s.agent.id); return s }
+  const ahead = walking(walk.path, elapsed + 0.1) ?? s
+  return { ...s, ...p, walking: true, left: ahead.x - ahead.y < p.x - p.y }
+}
+
 // --- a frame ---
 let last = 0
 function frame(ms) {
   requestAnimationFrame(frame)
-  if (ms - last < 66) return   // about 15 frames a second: a sidebar, not a game
-  last = ms
+  if (document.hidden || (!dirty && (still || ms - last < 50))) return   // about 15 frames a second: a sidebar, not a game
+  last = ms; dirty = false
   const width = document.body.clientWidth, height = frameTown(width), dpr = devicePixelRatio || 1
   if (canvas.width !== Math.round(width * dpr) || canvas.height !== Math.round(height * dpr)) {
     canvas.width = Math.round(width * dpr); canvas.height = Math.round(height * dpr); canvas.style.height = `${height}px`
   }
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, width, height)
   hits = []
-  const now = Date.now()
+  const now = replay?.steps[replay.index].at ?? Date.now()
   dark = isDark(); C = palette(dark); t = still ? 0.4 : ms / 1000
+  sea(height)
   ground()
   // Back to front, so nearer things cover farther ones.
   const things = []
@@ -350,46 +436,40 @@ function frame(ms) {
       }
     }
   }
-  const people = []
-  for (const b of scene.blocks) for (const s of b.spots) {
-    const w = s.agent.id && walks.get(s.agent.id), elapsed = w ? (ms - w.start) / 1000 : 0
-    const on = w && !still ? walking(w.path, elapsed) : null
-    if (w && !on) walks.delete(s.agent.id)
-    const ahead = on && walking(w.path, elapsed + 0.1)
-    people.push(on ? { ...s, x: on.x, y: on.y, walking: true, left: ahead && ahead.x - ahead.y < on.x - on.y } : s)
-  }
+  const people = scene.blocks.flatMap(b => b.spots.map(s => position(s, ms)))
   const drawn = []
-  for (const p of people) things.push([depth(p.x, p.y), () => drawn.push({ p, ...figure(p, now) })])
+  for (const p of people) things.push([p.agent === focus || replay ? Infinity : depth(p.x, p.y), () => drawn.push({ p, ...figure(p, now) })])
   things.sort((a, b) => a[0] - b[0]).forEach(([, draw]) => draw())
-  // Over everything: the places' billboards, the districts' names, everyone's label and the «+N».
-  const [f, q] = scene.blocks
-  billboard('working', P(f.area.x0 + 3, f.area.y0 + 1.6, 128))
-  billboard('needs', P(q.area.x0 + 1.25, q.area.y0 + 1.25, 146))
+  if (focus) return
   const homes = scene.blocks.filter((b) => b.place === 'done')
-  billboard('done', P(homes[0].area.x0 + 3.5, homes[0].area.y0 - 1))   // on the road at the neighbourhoods' gate
   for (const b of homes) for (const band of b.bands ?? []) {
     const roof = colours.get(band.project) ?? HUES[0], mid = b.area.y0 + 0.15 + (band.slot + band.rows / 2) * BAND
     const right = b.index % 2 === 1, [x, y] = right ? P(b.area.x1 + 0.3, mid) : P(b.area.x0 - 0.3, mid)
     const room = Math.max(44, Math.min(150, (right ? W - x : x) - 16))   // a narrow sidebar shortens the name, never covers the houses
     pill(fit(band.project, room, '700 9px ui-monospace, monospace'), x, y, { font: '700 9px ui-monospace, monospace', fill: shade(roof, -0.25), ink: '#fff', edge: false, radius: 4, align: right ? 'left' : 'right' })
   }
-  // One label per group: only the first of several in a row from the same project (or worktree) gets one.
+  // Put labels only in clear space. Every agent remains available by hover and in the selector.
+  const occupied = [...hits]
   const named = new Set()
-  for (const b of scene.blocks) {
-    let previous = null
-    for (const s of b.spots) {
-      const name = labelOf(s.agent)
-      if (name !== previous && (b.kind !== 'district' || mixed(s.agent))) named.add(s.agent.id ?? s)
-      previous = name
-    }
-  }
   for (const { p, x, top, shown } of drawn) {
-    if (p.walking || !named.has(p.agent.id ?? p)) continue
-    pill(fit(labelOf(p.agent), Math.max(40, 2.6 * 1.95 * u), '600 9px ui-monospace, monospace'), x, top - (shown === 'handRaised' ? 20 : 9), { font: '600 9px ui-monospace, monospace' })
+    if (p.walking || (p.pod && !mixed(p.agent))) continue
+    const name = labelOf(p.agent), group = [place(p.agent.state), p.agent.project, name].join('\n')
+    if (named.has(group)) continue
+    const font = '600 9px ui-monospace, monospace'
+    const text = fit(name, Math.min(87, 4 * u), font)
+    const w = ctx.measureText(text).width + 10, left = Math.max(3, Math.min(W - w - 3, x - w / 2))
+    const y = top - (shown === 'handRaised' ? 26 : 11)
+    if (occupied.some(r => left < r.x + r.w && left + w > r.x && y - 8 < r.y + r.h && y + 8 > r.y)) continue
+    named.add(group)
+    occupied.push({ x: left, y: y - 8, w, h: 16 })
+    pill(text, x, y, { font })
   }
   for (const b of scene.blocks) if (b.hidden) {
     const [x, y] = P(b.area.x1 - 0.5, b.area.y1 - 0.5, 14)
-    pill(`+${b.hidden}`, x, y, { font: '800 10.5px system-ui, sans-serif', fill: '#595959', ink: '#fff', edge: false })
+    const w = pill(`+${b.hidden}`, x, y, { font: '800 10.5px system-ui, sans-serif', fill: '#23354a', ink: '#fff', edge: false })
+    const visible = new Set(scene.blocks.flatMap(block => block.spots.map(s => s.agent)))
+    const agent = b.agents.find(a => !visible.has(a)) ?? town.agents.find(a => place(a.state) === b.place && !visible.has(a))
+    if (agent) hits.push({ x: x - w / 2, y: y - 9, w, h: 18, agent, pose: pose(agent, now) })
   }
 }
 const mixed = (agent) => new Set(town.agents.filter((a) => a.project === agent.project && a.state === agent.state).map((a) => a.tag)).size > 1
@@ -404,26 +484,65 @@ function chrome() {
     const s = kindStyle(kind), span = document.createElement('span'), i = document.createElement('i')
     i.style.background = s.color; i.textContent = s.letters; span.append(i, s.name); return span
   }), Object.assign(document.createElement('span'), { textContent: `❗ ${T.needsYou}` }))
+  el('legend').hidden = !!focus
   const empty = document.getElementById('empty')
   if (!empty.dataset.error) { empty.hidden = town.agents.length > 0; empty.textContent = T.empty }
   const now = Date.now()
   document.getElementById('spoken').replaceChildren(...town.agents.map((a) => {
     const li = document.createElement('li'); li.textContent = `${kindStyle(a.kind).name}, ${a.project} · ${a.tag}: ${describe(pose(a, now))}${a.task ? ` · ${a.task}` : ''}`; return li
   }))
-  canvas.setAttribute('aria-label', T.title)
+  const picker = el('agent')
+  picker.replaceChildren(new Option(T.follow, ''), ...town.agents.map((a, i) =>
+    new Option(`${place(a.state) === 'needs' ? '! ' : ''}${kindStyle(a.kind).name} · ${a.project} / ${a.tag} · ${a.task ?? a.title ?? T.places[place(a.state)]}`, String(i))))
+  picker.value = focus ? String(town.agents.indexOf(focus)) : ''
+  el('controls').hidden = !town.agents.length
+  el('back').hidden = !focus
+  for (const key of PLACES) {
+    const n = town.agents.filter(a => place(a.state) === key).length
+    el(key).textContent = `${T.places[key]} ${n}`
+    el(key).disabled = !n
+  }
+  el('detail').hidden = !focus
+  el('history').hidden = !replay
+  el('replay').hidden = !!replay || !(trails.get(focus?.id)?.length > 1)
+  if (focus) {
+    const step = replay?.steps[replay.index]
+    const at = step?.at ?? focus.since
+    const time = at == null ? '' : new Date(at).toLocaleTimeString(es ? 'es' : 'en')
+    el('project').textContent = `${focus.project} · ${focus.tag}`
+    el('state').textContent = T[place((step ?? focus).state)]
+    el('task').textContent = replay ? '' : focus.task ?? focus.title ?? ''
+    el('at').textContent = replay ? `${T.history} · ${time}` : time ? `${T.start} ${time}` : ''
+    if (replay) {
+      el('seek').max = replay.steps.length - 1
+      el('seek').value = replay.index
+      el('step').textContent = `${replay.index + 1} / ${replay.steps.length}`
+      el('play').textContent = playTimer ? T.pause : T.play
+    }
+  }
+  canvas.setAttribute('aria-label', focus ? `${el('project').textContent} · ${el('state').textContent}` : T.title)
 }
-canvas.addEventListener('mousemove', (e) => {
+function hitTest(e) {
   const r = canvas.getBoundingClientRect(), x = e.clientX - r.left, y = e.clientY - r.top
-  const hit = [...hits].reverse().find((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h)
-  tip.hidden = !hit
-  if (!hit) return
+  return hits.findLast((h) => x >= h.x && x <= h.x + h.w && y >= h.y && y <= h.y + h.h)
+}
+canvas.addEventListener('click', e => {
+  const hit = hitTest(e)
+  if (hit?.agent && !replay) follow(hit.agent)
+})
+canvas.addEventListener('mousemove', e => {
+  const hit = hitTest(e)
+  canvas.style.cursor = !replay && hit ? 'pointer' : ''
+  tip.hidden = !hit?.agent || !!replay
+  if (tip.hidden) return
   const s = kindStyle(hit.agent.kind), what = hit.agent.task ?? hit.agent.title
   tip.replaceChildren(
     Object.assign(document.createElement('strong'), { textContent: `${s.name} · ${describe(hit.pose)}` }),
     document.createElement('br'),
     Object.assign(document.createElement('span'), { textContent: `${hit.agent.project} · ${hit.agent.tag}` }),
     ...(what ? [document.createElement('br'), Object.assign(document.createElement('span'), { textContent: what })] : []))
-  tip.style.left = `${Math.min(e.clientX + 12, innerWidth - 230)}px`; tip.style.top = `${e.clientY + 14}px`
+  tip.style.left = `${Math.max(3, Math.min(e.clientX + 12, innerWidth - tip.offsetWidth - 4))}px`
+  tip.style.top = `${Math.min(e.clientY + 14, innerHeight - tip.offsetHeight - 4)}px`
 })
 canvas.addEventListener('mouseleave', () => { tip.hidden = true })
 
@@ -433,27 +552,100 @@ function spotsById(s) {
   for (const b of s.blocks) for (const p of b.spots) if (p.agent.id) out.set(p.agent.id, { block: b, x: p.x, y: p.y })
   return out
 }
+function show(animate = false) {
+  const old = scene
+  if (replay) {
+    const { state, since } = replay.steps[replay.index]
+    scene = plan({ agents: [{ ...focus, state, since }] })
+  } else {
+    scene = plan(town)
+    if (focus && !scene.blocks.some(b => b.spots.some(p => p.agent === focus))) scene = plan(town, focus)
+  }
+  if (animate && !still) {
+    const before = spotsById(old), after = spotsById(scene)
+    const road = old.road.length > scene.road.length ? old.road : scene.road
+    for (const id of walks.keys()) if (!after.has(id)) walks.delete(id)
+    for (const [id, now] of after) {
+      const was = before.get(id)
+      if (!was || was.block.place === now.block.place) continue
+      walks.set(id, { path: route(road, was, was.block.gate, now, now.block.gate), start: performance.now() })
+    }
+  } else walks.clear()
+  hits = []
+  tip.hidden = true
+  dirty = true
+  chrome()
+}
+
+function pause() {
+  clearInterval(playTimer)
+  playTimer = null
+}
+function follow(agent) {
+  pause()
+  replay = null
+  focus = agent
+  show()
+  window.scrollTo(0, 0)
+}
+for (const key of PLACES) el(key).onclick = () => {
+  const group = town.agents.filter(a => place(a.state) === key)
+  if (group.length) follow(group[(group.indexOf(focus) + 1) % group.length])
+}
+el('agent').onchange = e => follow(town.agents[e.target.value] ?? null)
+el('back').onclick = () => follow(null)
+el('live').onclick = () => follow(focus)
+el('replay').onclick = () => {
+  replay = { steps: trails.get(focus.id), index: 0 }
+  show()
+  el('play').focus()
+}
+el('seek').oninput = e => {
+  pause()
+  replay.index = e.target.valueAsNumber
+  show()
+}
+el('play').onclick = () => {
+  if (playTimer) { pause(); chrome(); return }
+  if (replay.index === replay.steps.length - 1) { replay.index = 0; show() }
+  playTimer = setInterval(() => {
+    replay.index++
+    if (replay.index === replay.steps.length - 1) pause()
+    show(true)
+  }, 3500)
+  chrome()
+}
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape' && focus) follow(replay ? focus : null)
+})
+
+// Keep responses in order if Orca reports another change during a slow refresh.
+let refreshing = false, pending = false
 async function refresh() {
-  const empty = document.getElementById('empty')
+  if (refreshing) { pending = true; return }
+  refreshing = true
+  const empty = el('empty')
   try {
     town = await orca.plugin.request('town.state', undefined, { timeoutMs: 20_000 })
     delete empty.dataset.error
+    trails = observe(trails, town.agents, Date.now())
+    colours = new Map([...new Set(town.agents.filter(a => a.state === 'done').map(a => a.project))].map((p, i) => [p, HUES[i % HUES.length]]))
+    if (focus) {
+      focus = focus.id ? town.agents.find(a => a.id === focus.id) : null
+      if (!focus) { follow(null); return }
+    }
+    if (replay) chrome()
+    else show(true)
   } catch (error) {
-    town = { agents: [] }
     empty.dataset.error = '1'; empty.hidden = false; empty.textContent = `${T.error} ${error.code ?? error.message}`
+  } finally {
+    refreshing = false
+    if (pending) { pending = false; void refresh() }
   }
-  const before = spotsById(scene)
-  scene = plan(town)
-  colours = new Map([...new Set(town.agents.filter((a) => a.state === 'done').map((a) => a.project))].map((p, i) => [p, HUES[i % HUES.length]]))
-  for (const [id, now] of spotsById(scene)) {
-    const was = before.get(id)
-    if (!was || still || (was.block.kind === now.block.kind && was.block.project === now.block.project)) continue
-    walks.set(id, { path: route(scene.road, was, was.block.gate, now, now.block.gate), start: performance.now() })
-  }
-  chrome()
-  for (const p of POSES) for (const c of [...new Set(kindsIn(town).map((k) => kindStyle(k).color))]) sprite(p, c)
 }
+new ResizeObserver(() => { dirty = true }).observe(document.body)
+document.addEventListener('visibilitychange', () => { dirty = true })
 orca.plugin.on('town.changed', refresh)
-setInterval(refresh, 30_000)   // cheering turns into napping by the clock; this keeps the words in step
+setInterval(refresh, 30_000)
 void refresh()
 requestAnimationFrame(frame)
