@@ -5,33 +5,40 @@ sidebar.
 
 ![Agent Town in Orca's sidebar](docs/town.png)
 
-One road winds down through the town, past three places:
+Three islands show where your agents are. The factory lights up as agents start working. Agents waiting
+for you raise a hand by the fountain, where the bell rings. Finished agents celebrate outside a little
+house in their project's colours, then settle down for a nap after 90 seconds.
 
-- **Working**: the factory. Its windows light up and its chimneys smoke, more with more agents inside; they
-  type on their laptops in its yard.
-- **Need you**: the square. Agents that are blocked or waiting for you stand by the fountain with a hand
-  up and a red `!`, and the bell in the tower swings.
-- **Done**: the neighbourhoods. Each project is a street of little houses in its own colour, one per agent,
-  with its name on a sign. They cheer for a minute and a half at their door, then nap.
+## Explore the town
 
-When an agent changes state it walks there along the road. Over each head, its project (or its worktree, when
-the project has more than one in town); over each place, how many are there. The town fits the sidebar's
-width and grows down as more projects finish.
+- Click a figure to follow it across the bridges. Its card shows the project, worktree, task and the
+  time the current state began. Choose another agent in the menu or press **Escape** to zoom out.
+- Click **Need you** to visit the next waiting agent. **Working** and **Done** cycle through their groups too.
+  Click a **+N** badge to bring a hidden agent into view.
+- The directory puts requests first. Search by agent, project, branch or task, with or without accents.
+  Press **Enter** to follow the first match. Filtering the directory leaves the map counts alone.
+- After an agent changes state, choose **Replay** on its card. Play or scrub through observed states,
+  then choose **Back to live**. Replay shows the original timestamps and gives each step equal time.
+- Pick people, robots, gumdrops, penguins or astronauts. Pause motion with the button beside the crew
+  menu. Agent Town also respects your system's reduced motion setting.
 
-Each figure wears its agent's colour and a pin with its letters (CL Claude Code, CX Codex, CU Cursor,
-GE Gemini, OC OpenCode; any other agent is grey with its own two letters), and the legend at the
-bottom says who is who. Hover a figure for its task. Pick the crew at the top: people, robots,
-gumdrops, penguins or astronauts.
+## Privacy and limits
 
-It only reads: workspaces and their agents' status (`workspace:read`, `agent:read`). It never types
-in a terminal, opens no network connection and stores nothing but the crew you picked.
+The plugin only reads workspace and agent status (`workspace:read`, `agent:read`). It never sends input
+to a terminal or makes network requests. Resolve requests in the original Orca terminal.
+
+Only the crew preference is saved. The panel keeps up to 60 observed status changes per identifiable
+agent in memory, without task text. Closing the panel or losing the agent clears that history. Brief
+changes between refreshes can be missed. Agents without a terminal or session ID can be inspected
+until the next refresh.
 
 ## Requirements
 
 - Orca 1.4.260 or later, with plugins turned on (Settings › Plugins). Tested on Orca 1.4.304 on macOS. Not
   tried on Linux or Windows.
 - Agents running in Orca's terminals: Claude Code, Codex, Cursor, Gemini, OpenCode or any other agent Orca
-  recognises. The town shows the workspaces with terminals open or something going on (up to 60).
+  recognises. The town reads up to 60 workspaces with open terminals or active agents. A warning
+  reports missing workspaces or a failed refresh. Choose **Retry** to read the status again.
 
 ## Install
 
@@ -49,6 +56,8 @@ repository's URL. Then open **Agent Town** in the right sidebar.
 ```sh
 node --test model.test.mjs
 orca plugin validate .
+orca plugin test .
+orca plugin check .
 orca plugin dev load .            # prints the access it asks for and the --approve fingerprint
 orca plugin shot local.agent-town --panel town --width 380 --out town.png
 ```

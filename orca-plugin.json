@@ -4,8 +4,8 @@
   "execution": "trusted-worker",
   "id": "agent-town",
   "name": "Agent Town",
-  "version": "0.1.0",
-  "description": "Your agents as a little town in the sidebar: a road winds past a factory where they work, a square where they wait for you with a hand up, and a neighbourhood per project where they go home when done, walking between them as their state changes. Read-only: it never types in a terminal.",
+  "version": "0.2.0",
+  "description": "Follow agents across animated islands in the sidebar. Find tasks, jump to agents who need you and replay recent status changes. Read-only.",
   "author": {
     "name": "ivanmunozruiz",
     "url": "https://github.com/ivanmunozruiz"
